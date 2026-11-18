@@ -46,7 +46,7 @@ function toInput(offer: Offer): OfferInput {
     price: offer.price,
     validityValue: offer.validityValue,
     validityUnit: offer.validityUnit,
-    totalVisits: offer.totalVisits,
+    totalVisits: offer.totalVisits ?? 0,
     monthlyVisitLimit: offer.monthlyVisitLimit ?? 0,
     eligibleItemIds: offer.eligibleItemIds,
     eligibility: offer.eligibility,
@@ -227,13 +227,17 @@ export function OfferForm({ editingOffer, items, onDone }: OfferFormProps) {
                   id="offer-visits"
                   type="number"
                   inputMode="numeric"
-                  min={1}
+                  min={0}
                   step="1"
                   className="h-12 text-base"
+                  placeholder="Unlimited"
                   value={field.value === 0 ? "" : field.value}
                   onChange={(event) => field.onChange(Number(event.target.value))}
                   aria-invalid={fieldState.invalid}
                 />
+                <p className="text-xs text-muted-foreground">
+                  Leave blank for unlimited visits until the pass expires. You can still set a monthly cap below.
+                </p>
                 {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
               </Field>
             )}

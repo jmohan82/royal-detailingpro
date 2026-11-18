@@ -68,7 +68,9 @@ export function OffersReport({
       expired: entitlements.filter((entitlement) => statusOf(entitlement) === "expired").length,
       exhausted: entitlements.filter((entitlement) => statusOf(entitlement) === "exhausted").length,
       visitsRedeemed: redeemedInRange.length,
-      visitsRemaining: live.reduce((sum, entitlement) => sum + remainingVisits(entitlement), 0),
+      // Unlimited passes have no "remaining" count, so they're left out of this total.
+      visitsRemaining: live.reduce((sum, entitlement) => sum + (remainingVisits(entitlement) ?? 0), 0),
+      unlimitedActive: live.filter((entitlement) => entitlement.totalVisits === null).length,
       monthlyUsage: [...monthly.entries()].sort(([a], [b]) => b.localeCompare(a)),
       nearingExpiry: live
         .map((entitlement) => ({ entitlement, daysLeft: daysBetween(todayIso, entitlement.expiryDate) }))
@@ -113,7 +115,9 @@ export function OffersReport({
         </div>
         <p className="text-xs text-muted-foreground">
           Sold, revenue and visits redeemed follow the date range above. Passes and remaining visits are as of
-          today ({report.exhausted} fully used).
+          today ({report.exhausted} fully used
+          {report.unlimitedActive > 0 && `, ${report.unlimitedActive} active unlimited pass${report.unlimitedActive === 1 ? "" : "es"} not counted in visits remaining`}
+          ).
         </p>
 
         <div className="flex flex-col gap-2">
@@ -155,7 +159,10 @@ export function OffersReport({
                   <div className="flex flex-col">
                     <span className="font-medium">{entitlement.customerName}</span>
                     <span className="text-xs text-muted-foreground">
-                      {entitlement.customerMobile} · {entitlement.offerName} · {remainingVisits(entitlement)} visits left
+                      {entitlement.customerMobile} · {entitlement.offerName} ·{" "}
+                      {remainingVisits(entitlement) === null
+                        ? "unlimited visits"
+                        : `${remainingVisits(entitlement)} visits left`}
                     </span>
                   </div>
                   <div className="flex flex-col items-end">

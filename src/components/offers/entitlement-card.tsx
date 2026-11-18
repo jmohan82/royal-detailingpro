@@ -43,11 +43,20 @@ export function EntitlementCard({ entitlement, todayIso, children }: Entitlement
 
       <div className="grid grid-cols-2 gap-2">
         <div className="rounded-md bg-muted px-3 py-2">
-          <p className="text-xl leading-none font-bold">
-            {remainingVisits(entitlement)}
-            <span className="text-sm font-normal text-muted-foreground"> / {entitlement.totalVisits}</span>
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">visits left</p>
+          {entitlement.totalVisits === null ? (
+            <>
+              <p className="text-xl leading-none font-bold">Unlimited</p>
+              <p className="mt-1 text-xs text-muted-foreground">{entitlement.visitsUsed} visits used</p>
+            </>
+          ) : (
+            <>
+              <p className="text-xl leading-none font-bold">
+                {remainingVisits(entitlement)}
+                <span className="text-sm font-normal text-muted-foreground"> / {entitlement.totalVisits}</span>
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">visits left</p>
+            </>
+          )}
         </div>
         <div className="rounded-md bg-muted px-3 py-2">
           <p className="text-xl leading-none font-bold">

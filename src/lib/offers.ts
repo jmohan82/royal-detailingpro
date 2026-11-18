@@ -59,7 +59,9 @@ export function describeOfferTerms(
   offer: Pick<Offer, "totalVisits" | "validityValue" | "validityUnit" | "monthlyVisitLimit">,
 ): string {
   const parts = [
-    `${offer.totalVisits} visit${offer.totalVisits === 1 ? "" : "s"}`,
+    offer.totalVisits === null
+      ? "unlimited visits"
+      : `${offer.totalVisits} visit${offer.totalVisits === 1 ? "" : "s"}`,
     `valid ${formatValidity(offer.validityValue, offer.validityUnit)}`,
   ];
   if (offer.monthlyVisitLimit !== null) parts.push(`max ${offer.monthlyVisitLimit} per month`);
@@ -84,8 +86,14 @@ export function isOfferEligible(eligibility: OfferEligibility, isExistingCustome
   return eligibility === "existing" ? isExistingCustomer : !isExistingCustomer;
 }
 
-export function remainingVisits(entitlement: OfferEntitlement): number {
+/** Visits still allowed in total, or null for an unlimited pass. */
+export function remainingVisits(entitlement: OfferEntitlement): number | null {
+  if (entitlement.totalVisits === null) return null;
   return Math.max(0, entitlement.totalVisits - entitlement.visitsUsed);
+}
+
+export function isVisitsExhausted(visitsUsed: number, totalVisits: number | null): boolean {
+  return totalVisits !== null && visitsUsed >= totalVisits;
 }
 
 export function monthlyUsed(entitlement: OfferEntitlement, monthKey: string): number {
@@ -104,7 +112,10 @@ export function resolveEntitlementStatus(
   todayIso: string,
 ): OfferEntitlementStatus {
   if (entitlement.status === "cancelled") return "cancelled";
-  if (entitlement.status === "exhausted" || entitlement.visitsUsed >= entitlement.totalVisits) {
+  if (
+    entitlement.status === "exhausted" ||
+    isVisitsExhausted(entitlement.visitsUsed, entitlement.totalVisits)
+  ) {
     return "exhausted";
   }
   return todayIso > entitlement.expiryDate ? "expired" : "active";
@@ -131,9 +142,13 @@ export function getRedemptionBlockReason(
 
 type CounterFields = Pick<OfferEntitlement, "visitsUsed" | "monthlyUsage" | "status">;
 
-function statusForUsage(current: StoredEntitlementStatus, visitsUsed: number, totalVisits: number): StoredEntitlementStatus {
+function statusForUsage(
+  current: StoredEntitlementStatus,
+  visitsUsed: number,
+  totalVisits: number | null,
+): StoredEntitlementStatus {
   if (current === "cancelled") return "cancelled";
-  return visitsUsed >= totalVisits ? "exhausted" : "active";
+  return isVisitsExhausted(visitsUsed, totalVisits) ? "exhausted" : "active";
 }
 
 export function applyRedemption(entitlement: OfferEntitlement, monthKey: string): CounterFields {

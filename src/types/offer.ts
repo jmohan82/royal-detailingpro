@@ -12,7 +12,8 @@ export interface Offer {
   price: number;
   validityValue: number;
   validityUnit: ValidityUnit;
-  totalVisits: number;
+  /** null means unlimited — the pass runs until it expires (or the monthly cap, if any, is hit). */
+  totalVisits: number | null;
   /** null means no monthly cap — only the total visits and the validity period apply. */
   monthlyVisitLimit: number | null;
   eligibleItemIds: string[];
@@ -50,7 +51,8 @@ export interface OfferEntitlement {
   /** Start of the activation day / end of the expiry day, as instants — used by security rules. */
   activatesAtMs: number;
   expiresAtMs: number;
-  totalVisits: number;
+  /** null means unlimited — the pass runs until it expires (or the monthly cap, if any, is hit). */
+  totalVisits: number | null;
   /** Display counter. The redemption ledger is authoritative (see countersFromLedger). */
   visitsUsed: number;
   monthlyVisitLimit: number | null;
