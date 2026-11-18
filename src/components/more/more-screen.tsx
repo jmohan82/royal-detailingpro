@@ -39,7 +39,7 @@ const links: {
   {
     href: "/settings",
     label: "Store Settings",
-    description: "Name, address, phone, GST number",
+    description: "Name, address, GST, timezone and offers",
     icon: Settings,
     page: "settings",
   },

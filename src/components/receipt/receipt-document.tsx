@@ -50,7 +50,14 @@ export function ReceiptDocument({ invoice, profile }: ReceiptDocumentProps) {
         <tbody>
           {invoice.items.map((item, index) => (
             <tr key={`${item.itemId}-${index}`}>
-              <td className="py-0.5 pr-1">{item.name}</td>
+              <td className="py-0.5 pr-1">
+                {item.name}
+                {item.redeemedEntitlementId && (
+                  <span className="block text-[8px]">
+                    Offer visit{item.offerName ? `: ${item.offerName}` : ""}
+                  </span>
+                )}
+              </td>
               <td className="py-0.5 text-right">{item.quantity}</td>
               <td className="py-0.5 text-right">{item.price.toFixed(2)}</td>
               <td className="py-0.5 text-right">{(item.quantity * item.price).toFixed(2)}</td>

@@ -2,7 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Controller, useFieldArray, useForm } from "react-hook-form";
 import { toast } from "sonner";
 
@@ -10,18 +10,25 @@ import { AdjustmentInput } from "@/components/billing/adjustment-input";
 import { BillItemsList } from "@/components/billing/bill-items-list";
 import { CustomerSearchPanel } from "@/components/billing/customer-search-panel";
 import { ItemSearch } from "@/components/billing/item-search";
+import { OffersPanel } from "@/components/billing/offers-panel";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { useBusinessProfile } from "@/hooks/use-business-profile";
+import { useCustomerDirectory } from "@/hooks/use-customer-directory";
+import { useEntitlements } from "@/hooks/use-entitlements";
 import { useItems } from "@/hooks/use-items";
+import { useOffers } from "@/hooks/use-offers";
 import { calculateTotals } from "@/lib/billing-math";
+import { normalizeMobile } from "@/lib/normalize";
+import { DEFAULT_TIMEZONE, isoDateInTimezone } from "@/lib/timezone";
 import { cn } from "@/lib/utils";
 import { buildBillMessage, buildWhatsAppLink } from "@/lib/whatsapp";
 import { saveBill } from "@/services/billing-service";
 import { useAuthStore } from "@/store/auth-store";
 import type { Item } from "@/types/item";
+import type { Offer, OfferEntitlement } from "@/types/offer";
 import { type BillingInput, billingSchema, paymentModes } from "@/validation/billing";
 
 function todayIsoDate(): string {
@@ -48,6 +55,8 @@ export function BillingForm() {
   const router = useRouter();
   const { items, error: itemsError } = useItems(user?.businessId);
   const { profile } = useBusinessProfile(user?.businessId);
+  const directory = useCustomerDirectory(user?.businessId);
+  const { offers } = useOffers(user?.businessId);
   const [submitting, setSubmitting] = useState(false);
   // Admins see the bottom tab bar, so the fixed submit bar needs to sit above it.
   const hasBottomNav = user?.role === "admin";
@@ -57,7 +66,7 @@ export function BillingForm() {
     defaultValues: emptyBill(),
   });
 
-  const { control, handleSubmit, setValue, watch, reset, formState } = form;
+  const { control, handleSubmit, setValue, getValues, watch, reset, formState } = form;
   const { fields, append, remove } = useFieldArray({ control, name: "items" });
 
   const watchedItems = watch("items");
@@ -65,11 +74,40 @@ export function BillingForm() {
   const taxValue = watch("taxValue");
   const discountType = watch("discountType");
   const discountValue = watch("discountValue");
+  const customerMobile = watch("customerMobile");
 
   const totals = useMemo(
     () => calculateTotals(watchedItems, taxType, taxValue, discountType, discountValue),
     [watchedItems, taxType, taxValue, discountType, discountValue],
   );
+
+  // Offers: a customer only has passes if they're already in the directory, and "new vs existing"
+  // eligibility is decided by the same check (the transaction re-verifies it on save).
+  const customerId = /^\d{7,15}$/.test(customerMobile) ? normalizeMobile(customerMobile) : null;
+  const isExistingCustomer = !!customerId && directory.customers.some((customer) => customer.id === customerId);
+  const { entitlements, loading: entitlementsLoading } = useEntitlements(
+    user?.businessId,
+    customerId,
+    isExistingCustomer,
+  );
+  const timeZone = profile?.timezone ?? DEFAULT_TIMEZONE;
+  const todayIso = isoDateInTimezone(Date.now(), timeZone);
+  const addedOfferIds = new Set(
+    watchedItems.flatMap((line) => (line.type === "offer" && line.offerId ? [line.offerId] : [])),
+  );
+
+  // If the customer changes after a pass was applied to a line, undo it — the pass is no longer theirs.
+  useEffect(() => {
+    if (entitlementsLoading) return;
+    watchedItems.forEach((line, index) => {
+      if (line.redeemedEntitlementId && !entitlements.some((entitlement) => entitlement.id === line.redeemedEntitlementId)) {
+        setValue(`items.${index}.price`, line.listPrice ?? 0);
+        setValue(`items.${index}.redeemedEntitlementId`, undefined);
+        setValue(`items.${index}.offerName`, undefined);
+        setValue(`items.${index}.listPrice`, undefined);
+      }
+    });
+  }, [entitlements, entitlementsLoading, watchedItems, setValue]);
 
   function handleAddItem(item: Item) {
     const existingIndex = fields.findIndex((field) => field.itemId === item.id);
@@ -84,6 +122,33 @@ export function BillingForm() {
       quantity: 1,
       price: item.defaultPrice,
     });
+  }
+
+  function handleAddOffer(offer: Offer) {
+    append({
+      itemId: `offer:${offer.id}`,
+      name: offer.name,
+      type: "offer",
+      quantity: 1,
+      price: offer.price,
+      offerId: offer.id,
+      activationDate: getValues("billingDate"),
+    });
+  }
+
+  function handleUseOffer(index: number, entitlement: OfferEntitlement) {
+    setValue(`items.${index}.listPrice`, watchedItems[index].price);
+    setValue(`items.${index}.offerName`, entitlement.offerName);
+    setValue(`items.${index}.redeemedEntitlementId`, entitlement.id);
+    setValue(`items.${index}.quantity`, 1);
+    setValue(`items.${index}.price`, 0);
+  }
+
+  function handleClearOffer(index: number) {
+    setValue(`items.${index}.price`, watchedItems[index].listPrice ?? 0);
+    setValue(`items.${index}.redeemedEntitlementId`, undefined);
+    setValue(`items.${index}.offerName`, undefined);
+    setValue(`items.${index}.listPrice`, undefined);
   }
 
   async function onSubmit(values: BillingInput) {
@@ -102,7 +167,9 @@ export function BillingForm() {
         businessName: profile?.name || "Royal DetailingPro",
         invoiceNumber,
         billingDate: values.billingDate,
-        items: values.items,
+        items: values.items.map((line) =>
+          line.redeemedEntitlementId ? { ...line, name: `${line.name} (offer visit)` } : line,
+        ),
         subtotal: totals.subtotal,
         discountAmount: totals.discountAmount,
         taxAmount: totals.taxAmount,
@@ -147,7 +214,7 @@ export function BillingForm() {
 
           <Field>
             <FieldLabel>Search Customer</FieldLabel>
-            <CustomerSearchPanel setValue={setValue} businessId={user?.businessId} />
+            <CustomerSearchPanel setValue={setValue} directory={directory} />
           </Field>
 
           <Controller
@@ -231,6 +298,21 @@ export function BillingForm() {
         </CardContent>
       </Card>
 
+      {user && (
+        <OffersPanel
+          businessId={user.businessId}
+          userId={user.uid}
+          role={user.role}
+          customerId={customerId}
+          isExistingCustomer={isExistingCustomer}
+          offers={offers}
+          entitlements={entitlements}
+          todayIso={todayIso}
+          addedOfferIds={addedOfferIds}
+          onAddOffer={handleAddOffer}
+        />
+      )}
+
       <Card>
         <CardHeader>
           <CardTitle className="text-lg">Items</CardTitle>
@@ -242,7 +324,16 @@ export function BillingForm() {
             </p>
           )}
           <ItemSearch items={items} onSelect={handleAddItem} />
-          <BillItemsList control={control} fields={fields} remove={remove} />
+          <BillItemsList
+            control={control}
+            fields={fields}
+            lines={watchedItems}
+            remove={remove}
+            entitlements={entitlements}
+            todayIso={todayIso}
+            onUseOffer={handleUseOffer}
+            onClearOffer={handleClearOffer}
+          />
           {formState.errors.items && (
             <p className="text-sm text-destructive">{formState.errors.items.message}</p>
           )}

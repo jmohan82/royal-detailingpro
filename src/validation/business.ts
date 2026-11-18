@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { isValidTimezone } from "@/lib/timezone";
+
 const gstinPattern = /^\d{2}[A-Z]{5}\d{4}[A-Z]\d[Z][A-Z\d]$/;
 
 export const businessProfileSchema = z.object({
@@ -17,6 +19,7 @@ export const businessProfileSchema = z.object({
     ),
   openingBalance: z.number(),
   openingBalanceDate: z.string().min(1, "Date is required"),
+  timezone: z.string().refine(isValidTimezone, "Pick a valid timezone"),
 });
 
 export type BusinessProfileInput = z.infer<typeof businessProfileSchema>;

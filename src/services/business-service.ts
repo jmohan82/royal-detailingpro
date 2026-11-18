@@ -44,6 +44,7 @@ export async function saveBusinessProfile(
       gstNumber: input.gstNumber.trim().toUpperCase(),
       openingBalance: input.openingBalance,
       openingBalanceDate: input.openingBalanceDate,
+      timezone: input.timezone,
       updatedAt: Date.now(),
       updatedBy,
     },

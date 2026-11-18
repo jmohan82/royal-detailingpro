@@ -107,6 +107,157 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    function isManagerOrAdmin() {
+      return isActiveUser() && (userProfile().role == 'admin' || userProfile().role == 'manager');
+    }
+
+    function offerLedgerPath(ledgerId) {
+      return /databases/$(database)/documents/offerRedemptions/$(ledgerId);
+    }
+
+    function offerEntitlementPath(entitlementId) {
+      return /databases/$(database)/documents/offerEntitlements/$(entitlementId);
+    }
+
+    function invoicePath(invoiceId) {
+      return /databases/$(database)/documents/invoices/$(invoiceId);
+    }
+
+    // Offer templates (Settings → Offers). Never deleted — switch them off instead. Passes already
+    // sold carry their own copy of the terms, so editing a template can't change them.
+    match /offers/{offerId} {
+      allow read: if isActiveUser() && resource.data.businessId == userProfile().businessId;
+      allow create, update: if isActiveUser()
+        && request.resource.data.businessId == userProfile().businessId
+        && hasPageAccess('settings');
+      allow delete: if false;
+    }
+
+    // One purchased pass. The visit counters can only move together with a ledger entry written in
+    // the same commit (getAfter/existsAfter), so a counter can't be bumped, or restored, on its own.
+    match /offerEntitlements/{entitlementId} {
+      allow read: if isActiveUser() && resource.data.businessId == userProfile().businessId;
+
+      // Bought on a bill: must be created in the same commit as the purchase invoice, starting unused.
+      allow create: if isActiveUser()
+        && request.resource.data.businessId == userProfile().businessId
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.status == 'active'
+        && request.resource.data.visitsUsed == 0
+        && request.resource.data.monthlyUsage.size() == 0
+        && request.resource.data.lastLedgerEntryId == null
+        && existsAfter(invoicePath(request.resource.data.purchaseInvoiceId))
+        && getAfter(invoicePath(request.resource.data.purchaseInvoiceId)).data.customerId
+          == request.resource.data.customerId;
+
+      // Each kind of update is its own statement, so one that doesn't apply (and errors on a field it
+      // doesn't have) can't affect the others — Firestore grants access if any statement passes.
+      allow update: if isOwnBusinessUpdate() && isRedemption();
+      allow update: if isOwnBusinessUpdate() && isReversal();
+      allow update: if isOwnBusinessUpdate() && isCancellation();
+      allow update: if isOwnBusinessUpdate() && isReconciliation();
+
+      allow delete: if false;
+
+      function isOwnBusinessUpdate() {
+        return isActiveUser()
+          && resource.data.businessId == userProfile().businessId
+          && request.resource.data.businessId == resource.data.businessId;
+      }
+
+      // Using a visit: +1 visit, +1 for the ledger entry's month, only while the pass is live (server
+      // time inside activation..expiry), within the total and monthly limits, and backed by a NEW
+      // active ledger entry for this pass written in the same commit.
+      function isRedemption() {
+        let before = resource.data;
+        let after = request.resource.data;
+        let ledgerId = after.lastLedgerEntryId;
+        let ledgerAfter = getAfter(offerLedgerPath(ledgerId)).data;
+        let monthKey = ledgerAfter.monthKey;
+        return after.diff(before).affectedKeys().hasOnly(['visitsUsed', 'monthlyUsage', 'status', 'lastLedgerEntryId'])
+          && before.status == 'active'
+          && after.visitsUsed == before.visitsUsed + 1
+          && after.visitsUsed <= before.totalVisits
+          && after.status == (after.visitsUsed == before.totalVisits ? 'exhausted' : 'active')
+          && request.time.toMillis() >= before.activatesAtMs
+          && request.time.toMillis() <= before.expiresAtMs
+          && after.monthlyUsage.diff(before.monthlyUsage).affectedKeys().hasOnly([monthKey])
+          && after.monthlyUsage[monthKey] == before.monthlyUsage.get(monthKey, 0) + 1
+          && (before.monthlyVisitLimit == null || after.monthlyUsage[monthKey] <= before.monthlyVisitLimit)
+          && !exists(offerLedgerPath(ledgerId))
+          && ledgerAfter.entitlementId == entitlementId
+          && ledgerAfter.customerId == before.customerId
+          && ledgerAfter.status == 'active'
+          && ledgerAfter.staffUserId == request.auth.uid;
+      }
+
+      // Giving a visit back: -1 visit and -1 for that ledger entry's month, by a manager/admin, only
+      // alongside the ledger entry flipping from active to reversed.
+      function isReversal() {
+        let before = resource.data;
+        let after = request.resource.data;
+        let ledgerId = after.lastLedgerEntryId;
+        let ledgerBefore = get(offerLedgerPath(ledgerId)).data;
+        let monthKey = ledgerBefore.monthKey;
+        return isManagerOrAdmin()
+          && after.diff(before).affectedKeys().hasOnly(['visitsUsed', 'monthlyUsage', 'status', 'lastLedgerEntryId'])
+          && after.visitsUsed == before.visitsUsed - 1
+          && after.visitsUsed >= 0
+          && after.status == (before.status == 'cancelled' ? 'cancelled' : (after.visitsUsed >= before.totalVisits ? 'exhausted' : 'active'))
+          && after.monthlyUsage.diff(before.monthlyUsage).affectedKeys().hasOnly([monthKey])
+          && after.monthlyUsage[monthKey] == before.monthlyUsage.get(monthKey, 0) - 1
+          && after.monthlyUsage[monthKey] >= 0
+          && ledgerBefore.entitlementId == entitlementId
+          && ledgerBefore.status == 'active'
+          && getAfter(offerLedgerPath(ledgerId)).data.status == 'reversed';
+      }
+
+      function isCancellation() {
+        let before = resource.data;
+        let after = request.resource.data;
+        return isAdmin()
+          && after.diff(before).affectedKeys().hasOnly(['status', 'cancelledAt', 'cancelledBy', 'cancelReason'])
+          && after.status == 'cancelled'
+          && before.status in ['active', 'exhausted']
+          && after.cancelledBy == request.auth.uid;
+      }
+
+      // Admin repair: rebuild the display counters from the ledger.
+      function isReconciliation() {
+        let before = resource.data;
+        let after = request.resource.data;
+        return isAdmin()
+          && after.diff(before).affectedKeys().hasOnly(['visitsUsed', 'monthlyUsage', 'status', 'reconciledAt', 'reconciledBy'])
+          && after.reconciledBy == request.auth.uid
+          && after.visitsUsed >= 0
+          && after.status in ['active', 'exhausted', 'cancelled'];
+      }
+    }
+
+    // The redemption ledger: append-only. Its id is `${entitlementId}_${invoiceId}`, so a pass can
+    // be redeemed at most once per bill. Rows are never deleted; a reversal only flips status.
+    match /offerRedemptions/{ledgerId} {
+      allow read: if isActiveUser() && resource.data.businessId == userProfile().businessId;
+
+      allow create: if isActiveUser()
+        && request.resource.data.businessId == userProfile().businessId
+        && request.resource.data.status == 'active'
+        && request.resource.data.staffUserId == request.auth.uid
+        && ledgerId == request.resource.data.entitlementId + '_' + request.resource.data.invoiceId
+        && existsAfter(invoicePath(request.resource.data.invoiceId))
+        && getAfter(offerEntitlementPath(request.resource.data.entitlementId)).data.lastLedgerEntryId == ledgerId;
+
+      allow update: if isManagerOrAdmin()
+        && resource.data.businessId == userProfile().businessId
+        && resource.data.status == 'active'
+        && request.resource.data.status == 'reversed'
+        && request.resource.data.reversedBy == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reversedAt', 'reversedBy', 'reverseReason'])
+        && getAfter(offerEntitlementPath(resource.data.entitlementId)).data.lastLedgerEntryId == ledgerId;
+
+      allow delete: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

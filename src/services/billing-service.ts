@@ -1,9 +1,19 @@
 import { collection, doc, increment, runTransaction } from "firebase/firestore";
 
+import { calculateTotals, round2 } from "@/lib/billing-math";
 import { db } from "@/lib/firebase/config";
-import { calculateTotals } from "@/lib/billing-math";
 import { normalizeMobile, normalizePlate } from "@/lib/normalize";
-import type { BillingInput } from "@/validation/billing";
+import {
+  applyRedemption,
+  buildEntitlement,
+  getRedemptionBlockReason,
+  isOfferEligible,
+  monthKeyOf,
+} from "@/lib/offers";
+import { DEFAULT_TIMEZONE, isoDateInTimezone } from "@/lib/timezone";
+import type { BillLineItem } from "@/types/billing";
+import type { Offer, OfferEntitlement } from "@/types/offer";
+import type { BillingInput, BillLineItemInput } from "@/validation/billing";
 
 interface SaveBillParams {
   businessId: string;
@@ -16,6 +26,42 @@ interface SaveBillResult {
   invoiceNumber: string;
 }
 
+function assertUnique(values: (string | undefined)[], message: string) {
+  if (new Set(values).size !== values.length) throw new Error(message);
+}
+
+/** Builds the line stored on the invoice, leaving out unset fields (Firestore rejects undefined). */
+function serializeLine(
+  line: BillLineItemInput,
+  grantedEntitlementId: string | undefined,
+  redeemedOfferName: string | undefined,
+): BillLineItem {
+  return {
+    itemId: line.itemId,
+    name: line.name,
+    type: line.type,
+    quantity: line.quantity,
+    price: line.price,
+    ...(line.type === "offer" && line.offerId ? { offerId: line.offerId } : {}),
+    ...(line.type === "offer" && line.activationDate ? { activationDate: line.activationDate } : {}),
+    ...(grantedEntitlementId ? { grantedEntitlementId } : {}),
+    ...(line.redeemedEntitlementId
+      ? {
+          redeemedEntitlementId: line.redeemedEntitlementId,
+          ...(redeemedOfferName ? { offerName: redeemedOfferName } : {}),
+          ...(line.listPrice !== undefined ? { listPrice: line.listPrice } : {}),
+        }
+      : {}),
+  };
+}
+
+/**
+ * Saves a bill in one Firestore transaction: customer + vehicle upsert, invoice number, stock
+ * decrement, any offer purchases (creating their entitlements) and any offer visits (writing the
+ * redemption ledger and updating the entitlement counters). Because it is a transaction, two
+ * cashiers redeeming the same pass at once cannot both succeed past a limit — the loser's
+ * transaction re-reads the updated counters and fails validation.
+ */
 export async function saveBill({ businessId, createdBy, input }: SaveBillParams): Promise<SaveBillResult> {
   const customerId = normalizeMobile(input.customerMobile);
   const vehicleId = normalizePlate(input.vehiclePlate);
@@ -23,10 +69,26 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
   if (!customerId) throw new Error("Enter a valid mobile number.");
   if (!vehicleId) throw new Error("Enter a valid vehicle license plate.");
 
+  const offerLines = input.items.filter((line) => line.type === "offer");
+  const redeemLines = input.items.filter((line) => line.redeemedEntitlementId);
+  assertUnique(
+    offerLines.map((line) => line.offerId),
+    "The same offer is on this bill twice.",
+  );
+  assertUnique(
+    redeemLines.map((line) => line.redeemedEntitlementId),
+    "An offer can only be used once per bill.",
+  );
+
   const customerRef = doc(db, "customers", customerId);
   const vehicleRef = doc(db, "vehicles", vehicleId);
   const counterRef = doc(db, "counters", businessId);
+  const businessRef = doc(db, "businesses", businessId);
   const invoiceRef = doc(collection(db, "invoices"));
+  const offerRefs = offerLines.map((line) => doc(db, "offers", line.offerId as string));
+  const grantRefs = offerLines.map(() => doc(collection(db, "offerEntitlements")));
+  const redeemRefs = redeemLines.map((line) => doc(db, "offerEntitlements", line.redeemedEntitlementId as string));
+  const usesOffers = offerLines.length + redeemLines.length > 0;
 
   const totals = calculateTotals(
     input.items,
@@ -37,15 +99,96 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
   );
 
   const invoiceNumber = await runTransaction(db, async (transaction) => {
+    // Firestore requires every read to happen before the first write.
     const [customerSnap, vehicleSnap, counterSnap] = await Promise.all([
       transaction.get(customerRef),
       transaction.get(vehicleRef),
       transaction.get(counterRef),
     ]);
+    const businessSnap = usesOffers ? await transaction.get(businessRef) : null;
+    const offerSnaps = await Promise.all(offerRefs.map((ref) => transaction.get(ref)));
+    const redeemSnaps = await Promise.all(redeemRefs.map((ref) => transaction.get(ref)));
 
     const nextSeq = ((counterSnap.data()?.invoiceSeq as number | undefined) ?? 0) + 1;
     const number = `INV-${String(nextSeq).padStart(5, "0")}`;
     const now = Date.now();
+    const timeZone = (businessSnap?.data()?.timezone as string | undefined) ?? DEFAULT_TIMEZONE;
+    const today = isoDateInTimezone(now, timeZone);
+    const monthKey = monthKeyOf(today);
+    const plate = input.vehiclePlate.trim().toUpperCase();
+
+    const grantedIdByLine = new Map<BillLineItemInput, string>();
+    offerLines.forEach((line, index) => {
+      const offerSnap = offerSnaps[index];
+      if (!offerSnap.exists()) throw new Error(`The offer "${line.name}" no longer exists.`);
+      const offer = { id: offerSnap.id, ...(offerSnap.data() as Omit<Offer, "id">) };
+      if (offer.businessId !== businessId || !offer.active) {
+        throw new Error(`"${offer.name}" is no longer on sale.`);
+      }
+      if (!isOfferEligible(offer.eligibility, customerSnap.exists())) {
+        throw new Error(
+          `"${offer.name}" is only for ${offer.eligibility === "new" ? "new" : "existing"} customers.`,
+        );
+      }
+      if (round2(line.price) !== round2(offer.price)) {
+        throw new Error(`The price of "${offer.name}" has changed — remove it and add it again.`);
+      }
+
+      grantedIdByLine.set(line, grantRefs[index].id);
+      transaction.set(
+        grantRefs[index],
+        buildEntitlement({
+          offer,
+          customerId,
+          customerName: input.customerName.trim(),
+          customerMobile: input.customerMobile.trim(),
+          purchaseInvoiceId: invoiceRef.id,
+          purchaseInvoiceNumber: number,
+          purchaseDate: input.billingDate,
+          activationDate: line.activationDate as string,
+          timeZone,
+          createdBy,
+          createdAt: now,
+        }),
+      );
+    });
+
+    const redeemedOfferNames = new Map<string, string>();
+    redeemLines.forEach((line, index) => {
+      const entitlementSnap = redeemSnaps[index];
+      if (!entitlementSnap.exists()) throw new Error(`The offer used for "${line.name}" no longer exists.`);
+      const entitlement = {
+        id: entitlementSnap.id,
+        ...(entitlementSnap.data() as Omit<OfferEntitlement, "id">),
+      };
+      if (entitlement.businessId !== businessId || entitlement.customerId !== customerId) {
+        throw new Error(`"${entitlement.offerName}" belongs to a different customer.`);
+      }
+      const blockReason = getRedemptionBlockReason(entitlement, line.itemId, today);
+      if (blockReason) throw new Error(`${entitlement.offerName}: ${blockReason}`);
+
+      const ledgerId = `${entitlement.id}_${invoiceRef.id}`;
+      redeemedOfferNames.set(entitlement.id, entitlement.offerName);
+      transaction.set(doc(db, "offerRedemptions", ledgerId), {
+        businessId,
+        entitlementId: entitlement.id,
+        customerId,
+        invoiceId: invoiceRef.id,
+        invoiceNumber: number,
+        itemId: line.itemId,
+        itemName: line.name,
+        vehiclePlate: plate,
+        redeemedAt: now,
+        redemptionDate: today,
+        monthKey,
+        staffUserId: createdBy,
+        status: "active",
+      });
+      transaction.update(redeemRefs[index], {
+        ...applyRedemption(entitlement, monthKey),
+        lastLedgerEntryId: ledgerId,
+      });
+    });
 
     transaction.set(
       customerRef,
@@ -64,7 +207,7 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
       {
         businessId,
         customerId,
-        plate: input.vehiclePlate.trim().toUpperCase(),
+        plate,
         updatedAt: now,
         ...(vehicleSnap.exists() ? {} : { createdAt: now }),
       },
@@ -96,9 +239,15 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
       customerName: input.customerName.trim(),
       customerMobile: input.customerMobile.trim(),
       vehicleId,
-      vehiclePlate: input.vehiclePlate.trim().toUpperCase(),
+      vehiclePlate: plate,
       paymentMode: input.paymentMode,
-      items: input.items,
+      items: input.items.map((line) =>
+        serializeLine(
+          line,
+          grantedIdByLine.get(line),
+          line.redeemedEntitlementId ? redeemedOfferNames.get(line.redeemedEntitlementId) : undefined,
+        ),
+      ),
       subtotal: totals.subtotal,
       taxType: input.taxType,
       taxValue: input.taxValue,

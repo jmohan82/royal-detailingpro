@@ -14,6 +14,7 @@ import { useBusinessProfile } from "@/hooks/use-business-profile";
 import { saveBusinessProfile } from "@/services/business-service";
 import { useAuthStore } from "@/store/auth-store";
 import { todayIsoDate } from "@/lib/date";
+import { DEFAULT_TIMEZONE } from "@/lib/timezone";
 import { type BusinessProfileInput, businessProfileSchema } from "@/validation/business";
 
 function emptyProfile(): BusinessProfileInput {
@@ -24,7 +25,13 @@ function emptyProfile(): BusinessProfileInput {
     gstNumber: "",
     openingBalance: 0,
     openingBalanceDate: todayIsoDate(),
+    timezone: DEFAULT_TIMEZONE,
   };
+}
+
+function timezoneOptions(current: string): string[] {
+  const zones = Intl.supportedValuesOf("timeZone");
+  return zones.includes(current) ? zones : [current, ...zones];
 }
 
 export function BusinessProfileForm() {
@@ -46,6 +53,7 @@ export function BusinessProfileForm() {
         gstNumber: profile.gstNumber,
         openingBalance: profile.openingBalance ?? 0,
         openingBalanceDate: profile.openingBalanceDate || todayIsoDate(),
+        timezone: profile.timezone ?? DEFAULT_TIMEZONE,
       });
     }
   }, [profile, reset]);
@@ -148,6 +156,32 @@ export function BusinessProfileForm() {
                     aria-invalid={fieldState.invalid}
                     onChange={(event) => field.onChange(event.target.value.toUpperCase())}
                   />
+                  {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
+                </Field>
+              )}
+            />
+
+            <Controller
+              name="timezone"
+              control={control}
+              render={({ field, fieldState }) => (
+                <Field data-invalid={fieldState.invalid}>
+                  <FieldLabel htmlFor="store-timezone">Timezone</FieldLabel>
+                  <select
+                    {...field}
+                    id="store-timezone"
+                    className="h-12 w-full rounded-lg border border-input bg-transparent px-2.5 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                    aria-invalid={fieldState.invalid}
+                  >
+                    {timezoneOptions(field.value).map((zone) => (
+                      <option key={zone} value={zone}>
+                        {zone}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-xs text-muted-foreground">
+                    Offer visit limits reset on the 1st of each calendar month in this timezone.
+                  </p>
                   {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
                 </Field>
               )}
