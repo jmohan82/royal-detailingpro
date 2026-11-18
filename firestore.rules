@@ -177,8 +177,8 @@ service cloud.firestore {
         return after.diff(before).affectedKeys().hasOnly(['visitsUsed', 'monthlyUsage', 'status', 'lastLedgerEntryId'])
           && before.status == 'active'
           && after.visitsUsed == before.visitsUsed + 1
-          && after.visitsUsed <= before.totalVisits
-          && after.status == (after.visitsUsed == before.totalVisits ? 'exhausted' : 'active')
+          && (before.totalVisits == null || after.visitsUsed <= before.totalVisits)
+          && after.status == ((before.totalVisits != null && after.visitsUsed == before.totalVisits) ? 'exhausted' : 'active')
           && request.time.toMillis() >= before.activatesAtMs
           && request.time.toMillis() <= before.expiresAtMs
           && after.monthlyUsage.diff(before.monthlyUsage).affectedKeys().hasOnly([monthKey])
@@ -203,7 +203,7 @@ service cloud.firestore {
           && after.diff(before).affectedKeys().hasOnly(['visitsUsed', 'monthlyUsage', 'status', 'lastLedgerEntryId'])
           && after.visitsUsed == before.visitsUsed - 1
           && after.visitsUsed >= 0
-          && after.status == (before.status == 'cancelled' ? 'cancelled' : (after.visitsUsed >= before.totalVisits ? 'exhausted' : 'active'))
+          && after.status == (before.status == 'cancelled' ? 'cancelled' : ((before.totalVisits != null && after.visitsUsed >= before.totalVisits) ? 'exhausted' : 'active'))
           && after.monthlyUsage.diff(before.monthlyUsage).affectedKeys().hasOnly([monthKey])
           && after.monthlyUsage[monthKey] == before.monthlyUsage.get(monthKey, 0) - 1
           && after.monthlyUsage[monthKey] >= 0

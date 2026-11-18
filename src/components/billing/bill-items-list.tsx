@@ -179,7 +179,8 @@ export function BillItemsList({
                   <p className="text-xs text-muted-foreground">
                     {redeemedEntitlement?.offerName ?? line.offerName}
                     {redeemedEntitlement &&
-                      ` · ${remainingVisits(redeemedEntitlement) - 1} left after this visit`}
+                      remainingVisits(redeemedEntitlement) !== null &&
+                      ` · ${(remainingVisits(redeemedEntitlement) ?? 0) - 1} left after this visit`}
                     {line.listPrice !== undefined && ` · saves ₹${line.listPrice.toFixed(2)}`}
                   </p>
                 </div>
@@ -208,7 +209,9 @@ export function BillItemsList({
                         onClick={() => onUseOffer(index, entitlement)}
                       >
                         <span className="truncate">{entitlement.offerName}</span>
-                        <span className="text-xs text-muted-foreground">{remainingVisits(entitlement)} left</span>
+                        <span className="text-xs text-muted-foreground">
+                          {remainingVisits(entitlement) === null ? "Unlimited" : `${remainingVisits(entitlement)} left`}
+                        </span>
                       </Button>
                       {blockReason && <p className="text-xs text-destructive">{blockReason}</p>}
                     </div>

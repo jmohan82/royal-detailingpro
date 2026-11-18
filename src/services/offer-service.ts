@@ -29,7 +29,7 @@ function toDocument(input: OfferInput, eligibleItemNames: string[]) {
     price: input.price,
     validityValue: input.validityValue,
     validityUnit: input.validityUnit,
-    totalVisits: input.totalVisits,
+    totalVisits: input.totalVisits > 0 ? input.totalVisits : null,
     monthlyVisitLimit: input.monthlyVisitLimit > 0 ? input.monthlyVisitLimit : null,
     eligibleItemIds: input.eligibleItemIds,
     eligibleItemNames,
