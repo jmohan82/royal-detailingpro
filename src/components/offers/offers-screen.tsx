@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { OfferForm } from "@/components/offers/offer-form";
 import { OfferList } from "@/components/offers/offer-list";
+import { ReferralRewardCard } from "@/components/offers/referral-reward-card";
 import { useAllItems } from "@/hooks/use-all-items";
 import { useOffers } from "@/hooks/use-offers";
 import { useAuthStore } from "@/store/auth-store";
@@ -24,6 +25,7 @@ export function OffersScreen() {
         </p>
       )}
       <OfferList offers={offers} loading={loading} onEdit={setEditingOffer} />
+      <ReferralRewardCard offers={offers} />
     </div>
   );
 }

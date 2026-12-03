@@ -24,6 +24,8 @@ interface SaveBillParams {
 interface SaveBillResult {
   invoiceId: string;
   invoiceNumber: string;
+  /** Set when the bill recorded a referral: who referred the customer, and the pass they earned. */
+  referral: { referrerName: string; referrerMobile: string; rewardOfferName: string | null } | null;
 }
 
 function assertUnique(values: (string | undefined)[], message: string) {
@@ -69,6 +71,9 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
   if (!customerId) throw new Error("Enter a valid mobile number.");
   if (!vehicleId) throw new Error("Enter a valid vehicle license plate.");
 
+  const referrerId = input.referrerMobile?.trim() ? normalizeMobile(input.referrerMobile) : null;
+  if (referrerId === customerId) throw new Error("A customer can't refer themselves.");
+
   const offerLines = input.items.filter((line) => line.type === "offer");
   const redeemLines = input.items.filter((line) => line.redeemedEntitlementId);
   assertUnique(
@@ -88,7 +93,9 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
   const offerRefs = offerLines.map((line) => doc(db, "offers", line.offerId as string));
   const grantRefs = offerLines.map(() => doc(collection(db, "offerEntitlements")));
   const redeemRefs = redeemLines.map((line) => doc(db, "offerEntitlements", line.redeemedEntitlementId as string));
-  const usesOffers = offerLines.length + redeemLines.length > 0;
+  const referrerRef = referrerId ? doc(db, "customers", referrerId) : null;
+  const referralRef = doc(db, "referrals", customerId);
+  const usesOffers = offerLines.length + redeemLines.length > 0 || !!referrerId;
 
   const totals = calculateTotals(
     input.items,
@@ -98,7 +105,10 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
     input.discountValue,
   );
 
+  let referralResult: SaveBillResult["referral"] = null;
+
   const invoiceNumber = await runTransaction(db, async (transaction) => {
+    referralResult = null; // a retried transaction starts over
     // Firestore requires every read to happen before the first write.
     const [customerSnap, vehicleSnap, counterSnap] = await Promise.all([
       transaction.get(customerRef),
@@ -108,6 +118,15 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
     const businessSnap = usesOffers ? await transaction.get(businessRef) : null;
     const offerSnaps = await Promise.all(offerRefs.map((ref) => transaction.get(ref)));
     const redeemSnaps = await Promise.all(redeemRefs.map((ref) => transaction.get(ref)));
+    // Referral reads: the referrer, any earlier referral of this customer, and the reward offer.
+    const rewardOfferId = (businessSnap?.data()?.referralRewardOfferId as string | null | undefined) ?? null;
+    const [referrerSnap, referralSnap, rewardOfferSnap] = referrerRef
+      ? await Promise.all([
+          transaction.get(referrerRef),
+          transaction.get(referralRef),
+          rewardOfferId ? transaction.get(doc(db, "offers", rewardOfferId)) : Promise.resolve(null),
+        ])
+      : [null, null, null];
 
     const nextSeq = ((counterSnap.data()?.invoiceSeq as number | undefined) ?? 0) + 1;
     const number = `INV-${String(nextSeq).padStart(5, "0")}`;
@@ -190,6 +209,70 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
       });
     });
 
+    let referredBy: string | null = null;
+    if (referrerId && referrerSnap && referralSnap) {
+      if (customerSnap.exists()) {
+        throw new Error("Referrals can only be added on a new customer's first bill.");
+      }
+      const referrer = referrerSnap.data() as { businessId?: string; name?: string; mobile?: string } | undefined;
+      if (!referrerSnap.exists() || referrer?.businessId !== businessId) {
+        throw new Error(`No customer found with the referrer's mobile number ${input.referrerMobile}.`);
+      }
+      if (referralSnap.exists()) throw new Error("This customer has already been referred.");
+      if (totals.grandTotal <= 0) throw new Error("A referral only counts on a paid bill.");
+
+      const referrerName = referrer.name ?? "";
+      const referrerMobile = referrer.mobile ?? input.referrerMobile ?? "";
+      const customerName = input.customerName.trim();
+
+      let rewardEntitlementId: string | null = null;
+      let rewardOfferName: string | null = null;
+      if (rewardOfferSnap?.exists()) {
+        const rewardOffer = { id: rewardOfferSnap.id, ...(rewardOfferSnap.data() as Omit<Offer, "id">) };
+        if (rewardOffer.businessId === businessId) {
+          const rewardRef = doc(collection(db, "offerEntitlements"));
+          rewardEntitlementId = rewardRef.id;
+          rewardOfferName = rewardOffer.name;
+          transaction.set(
+            rewardRef,
+            buildEntitlement({
+              offer: rewardOffer,
+              customerId: referrerId,
+              customerName: referrerName,
+              customerMobile: referrerMobile,
+              purchaseInvoiceId: invoiceRef.id,
+              purchaseInvoiceNumber: number,
+              purchaseDate: input.billingDate,
+              activationDate: today,
+              timeZone,
+              createdBy,
+              createdAt: now,
+              referral: { referralId: customerId, referredCustomerName: customerName },
+            }),
+          );
+        }
+      }
+
+      transaction.set(referralRef, {
+        businessId,
+        referrerCustomerId: referrerId,
+        referrerName,
+        referrerMobile,
+        referredCustomerId: customerId,
+        referredName: customerName,
+        referredMobile: input.customerMobile.trim(),
+        invoiceId: invoiceRef.id,
+        invoiceNumber: number,
+        billingDate: input.billingDate,
+        rewardEntitlementId,
+        rewardOfferName,
+        createdAt: now,
+        createdBy,
+      });
+      referredBy = referrerId;
+      referralResult = { referrerName, referrerMobile, rewardOfferName };
+    }
+
     transaction.set(
       customerRef,
       {
@@ -198,6 +281,7 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
         mobile: input.customerMobile.trim(),
         updatedAt: now,
         ...(customerSnap.exists() ? {} : { createdAt: now }),
+        ...(referredBy ? { referredByCustomerId: referredBy } : {}),
       },
       { merge: true },
     );
@@ -263,5 +347,5 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
     return number;
   });
 
-  return { invoiceId: invoiceRef.id, invoiceNumber };
+  return { invoiceId: invoiceRef.id, invoiceNumber, referral: referralResult };
 }

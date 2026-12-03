@@ -127,6 +127,14 @@ service cloud.firestore {
       return /databases/$(database)/documents/invoices/$(invoiceId);
     }
 
+    function customerPath(customerId) {
+      return /databases/$(database)/documents/customers/$(customerId);
+    }
+
+    function referralPath(referralId) {
+      return /databases/$(database)/documents/referrals/$(referralId);
+    }
+
     // Offer templates (Settings → Offers). Never deleted — switch them off instead. Passes already
     // sold carry their own copy of the terms, so editing a template can't change them.
     match /offers/{offerId} {
@@ -143,16 +151,32 @@ service cloud.firestore {
       allow read: if isActiveUser() && resource.data.businessId == userProfile().businessId;
 
       // Bought on a bill: must be created in the same commit as the purchase invoice, starting unused.
-      allow create: if isActiveUser()
-        && request.resource.data.businessId == userProfile().businessId
-        && request.resource.data.createdBy == request.auth.uid
-        && request.resource.data.status == 'active'
-        && request.resource.data.visitsUsed == 0
-        && request.resource.data.monthlyUsage.size() == 0
-        && request.resource.data.lastLedgerEntryId == null
-        && existsAfter(invoicePath(request.resource.data.purchaseInvoiceId))
+      allow create: if isNewUnusedPass()
         && getAfter(invoicePath(request.resource.data.purchaseInvoiceId)).data.customerId
           == request.resource.data.customerId;
+
+      // Referral reward: free, for the referrer, created in the same commit as the referral doc that
+      // names this pass and the referred customer's first bill.
+      allow create: if isNewUnusedPass()
+        && request.resource.data.source == 'referral'
+        && request.resource.data.purchasePrice == 0
+        && existsAfter(referralPath(request.resource.data.referralId))
+        && getAfter(referralPath(request.resource.data.referralId)).data.rewardEntitlementId == entitlementId
+        && getAfter(referralPath(request.resource.data.referralId)).data.referrerCustomerId
+          == request.resource.data.customerId
+        && getAfter(referralPath(request.resource.data.referralId)).data.invoiceId
+          == request.resource.data.purchaseInvoiceId;
+
+      function isNewUnusedPass() {
+        return isActiveUser()
+          && request.resource.data.businessId == userProfile().businessId
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.status == 'active'
+          && request.resource.data.visitsUsed == 0
+          && request.resource.data.monthlyUsage.size() == 0
+          && request.resource.data.lastLedgerEntryId == null
+          && existsAfter(invoicePath(request.resource.data.purchaseInvoiceId));
+      }
 
       // Each kind of update is its own statement, so one that doesn't apply (and errors on a field it
       // doesn't have) can't affect the others — Firestore grants access if any statement passes.
@@ -260,6 +284,31 @@ service cloud.firestore {
         && getAfter(offerEntitlementPath(resource.data.entitlementId)).data.lastLedgerEntryId == ledgerId;
 
       allow delete: if false;
+    }
+
+    // Referrals: id is the referred customer's id, so each customer can be referred only once. Only
+    // created on that customer's first bill (the customer doc didn't exist before this commit), by an
+    // existing customer of this business. Never edited or deleted.
+    match /referrals/{referredId} {
+      // resource is null when this customer has never been referred — the billing transaction checks.
+      allow read: if isActiveUser() && (resource == null || resource.data.businessId == userProfile().businessId);
+
+      allow create: if isActiveUser()
+        && request.resource.data.businessId == userProfile().businessId
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.referredCustomerId == referredId
+        && request.resource.data.referrerCustomerId != referredId
+        && !exists(customerPath(referredId))
+        && existsAfter(customerPath(referredId))
+        && get(customerPath(request.resource.data.referrerCustomerId)).data.businessId
+          == userProfile().businessId
+        && existsAfter(invoicePath(request.resource.data.invoiceId))
+        && getAfter(invoicePath(request.resource.data.invoiceId)).data.customerId == referredId
+        && (request.resource.data.rewardEntitlementId == null
+          || getAfter(offerEntitlementPath(request.resource.data.rewardEntitlementId)).data.customerId
+            == request.resource.data.referrerCustomerId);
+
+      allow update, delete: if false;
     }
 
     match /{document=**} {

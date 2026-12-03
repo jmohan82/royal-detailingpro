@@ -24,6 +24,8 @@ export interface Offer {
   updatedAt: number;
 }
 
+export type EntitlementSource = "purchase" | "referral";
+
 /** "expired" is never stored — it is derived from expiryDate (see resolveEntitlementStatus). */
 export type OfferEntitlementStatus = "active" | "exhausted" | "expired" | "cancelled";
 export type StoredEntitlementStatus = Exclude<OfferEntitlementStatus, "expired">;
@@ -40,11 +42,18 @@ export interface OfferEntitlement {
   customerMobile: string;
   offerId: string;
   offerName: string;
+  /** For a referral reward, the referred friend's first bill (the bill that earned the reward). */
   purchaseInvoiceId: string;
   purchaseInvoiceNumber: string;
   /** Billing date of the purchase invoice (ISO). */
   purchaseDate: string;
+  /** 0 for a referral reward. */
   purchasePrice: number;
+  /** How the pass was obtained. Unset on passes sold before referrals existed — treat as "purchase". */
+  source?: EntitlementSource;
+  /** Referral reward only: the referrals doc id (the referred friend's customer id) and their name. */
+  referralId?: string;
+  referredCustomerName?: string;
   activationDate: string;
   /** Last day (inclusive) the pass can be used, in the business timezone. */
   expiryDate: string;

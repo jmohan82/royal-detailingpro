@@ -51,6 +51,11 @@ export const billingSchema = z.object({
     .min(1, "Mobile number is required")
     .regex(/^\d{7,15}$/, "Enter a valid mobile number"),
   vehiclePlate: z.string().min(1, "Vehicle license plate is required"),
+  /** New customers only: mobile number of the existing customer who referred them. Blank = none. */
+  referrerMobile: z
+    .string()
+    .regex(/^(\d{7,15})?$/, "Enter the referrer's mobile number")
+    .optional(),
   paymentMode: z.enum(paymentModes),
   items: z.array(billLineItemSchema).min(1, "Add at least one item"),
   taxType: z.enum(adjustmentTypes),

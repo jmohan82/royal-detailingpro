@@ -88,8 +88,17 @@ export function CustomerOfferHistory({
         return (
           <EntitlementCard key={entitlement.id} entitlement={entitlement} todayIso={todayIso}>
             <p className="text-xs text-muted-foreground">
-              Bought {formatIsoDateLong(entitlement.purchaseDate)} · {entitlement.purchaseInvoiceNumber} · ₹
-              {entitlement.purchasePrice.toFixed(2)}
+              {entitlement.source === "referral" ? (
+                <>
+                  Referral reward for bringing {entitlement.referredCustomerName ?? "a new customer"} ·{" "}
+                  {formatIsoDateLong(entitlement.purchaseDate)} · {entitlement.purchaseInvoiceNumber}
+                </>
+              ) : (
+                <>
+                  Bought {formatIsoDateLong(entitlement.purchaseDate)} · {entitlement.purchaseInvoiceNumber} · ₹
+                  {entitlement.purchasePrice.toFixed(2)}
+                </>
+              )}
             </p>
 
             {ledger.length > 0 && (

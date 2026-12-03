@@ -41,9 +41,10 @@ export function OffersReport({
   const [reconciling, setReconciling] = useState(false);
 
   const report = useMemo(() => {
-    const soldInRange = entitlements.filter(
+    const grantedInRange = entitlements.filter(
       (entitlement) => entitlement.purchaseDate >= startDate && entitlement.purchaseDate <= endDate,
     );
+    const soldInRange = grantedInRange.filter((entitlement) => entitlement.source !== "referral");
     const redeemedInRange = redemptions.filter(
       (entry) => entry.status === "active" && entry.redemptionDate >= startDate && entry.redemptionDate <= endDate,
     );
@@ -63,6 +64,7 @@ export function OffersReport({
 
     return {
       sold: soldInRange.length,
+      referralRewards: grantedInRange.length - soldInRange.length,
       revenue: soldInRange.reduce((sum, entitlement) => sum + entitlement.purchasePrice, 0),
       active: live.length,
       expired: entitlements.filter((entitlement) => statusOf(entitlement) === "expired").length,
@@ -112,6 +114,7 @@ export function OffersReport({
           <StatCard label="Expired passes" value={display(report.expired)} />
           <StatCard label="Visits redeemed" value={display(report.visitsRedeemed)} />
           <StatCard label="Visits remaining" value={display(report.visitsRemaining)} />
+          <StatCard label="Referral rewards given" value={display(report.referralRewards)} />
         </div>
         <p className="text-xs text-muted-foreground">
           Sold, revenue and visits redeemed follow the date range above. Passes and remaining visits are as of
