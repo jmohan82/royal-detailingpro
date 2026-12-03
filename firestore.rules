@@ -74,13 +74,17 @@ service cloud.firestore {
     }
 
     match /customers/{customerId} {
-      allow read: if isActiveUser() && resource.data.businessId == userProfile().businessId;
+      // resource is null for a doc that doesn't exist yet. The billing transaction reads the
+      // customer/vehicle first to decide create vs. merge, so a first-time customer must get through.
+      allow read: if isActiveUser() && (resource == null || resource.data.businessId == userProfile().businessId);
       allow create, update: if isActiveUser() && request.resource.data.businessId == userProfile().businessId;
       allow delete: if false;
     }
 
     match /vehicles/{vehicleId} {
-      allow read: if isActiveUser() && resource.data.businessId == userProfile().businessId;
+      // resource is null for a doc that doesn't exist yet. The billing transaction reads the
+      // customer/vehicle first to decide create vs. merge, so a first-time customer must get through.
+      allow read: if isActiveUser() && (resource == null || resource.data.businessId == userProfile().businessId);
       allow create, update: if isActiveUser() && request.resource.data.businessId == userProfile().businessId;
       allow delete: if false;
     }
