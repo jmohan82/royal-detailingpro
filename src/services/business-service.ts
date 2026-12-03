@@ -58,3 +58,8 @@ export async function saveRolePermissions(
 ): Promise<void> {
   await setDoc(doc(db, "businesses", businessId), { rolePermissions }, { merge: true });
 }
+
+/** Picks the offer given free to a customer who refers someone new — null turns referrals off. */
+export async function saveReferralReward(businessId: string, offerId: string | null): Promise<void> {
+  await setDoc(doc(db, "businesses", businessId), { referralRewardOfferId: offerId }, { merge: true });
+}

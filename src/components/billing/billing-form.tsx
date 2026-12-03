@@ -41,6 +41,7 @@ function emptyBill(): BillingInput {
     customerName: "",
     customerMobile: "",
     vehiclePlate: "",
+    referrerMobile: "",
     paymentMode: "Cash",
     items: [],
     taxType: "percentage",
@@ -75,6 +76,7 @@ export function BillingForm() {
   const discountType = watch("discountType");
   const discountValue = watch("discountValue");
   const customerMobile = watch("customerMobile");
+  const referrerMobile = watch("referrerMobile") ?? "";
 
   const totals = useMemo(
     () => calculateTotals(watchedItems, taxType, taxValue, discountType, discountValue),
@@ -90,11 +92,24 @@ export function BillingForm() {
     customerId,
     isExistingCustomer,
   );
+
+  // Refer a friend: only offered on a new customer's first bill, and only when a reward is set.
+  const referralRewardOffer = offers.find((offer) => offer.id === profile?.referralRewardOfferId);
+  const showReferral = !!referralRewardOffer && !!customerId && !directory.loading && !isExistingCustomer;
+  const referrerId = /^\d{7,15}$/.test(referrerMobile) ? normalizeMobile(referrerMobile) : null;
+  const referrer = referrerId ? directory.customers.find((customer) => customer.id === referrerId) : undefined;
+
   const timeZone = profile?.timezone ?? DEFAULT_TIMEZONE;
   const todayIso = isoDateInTimezone(Date.now(), timeZone);
   const addedOfferIds = new Set(
     watchedItems.flatMap((line) => (line.type === "offer" && line.offerId ? [line.offerId] : [])),
   );
+
+  // The referral field only exists for a new customer — clear it when it's hidden so a stale (or
+  // invalid) value can't be saved or block the bill.
+  useEffect(() => {
+    if (!showReferral && getValues("referrerMobile")) setValue("referrerMobile", "");
+  }, [showReferral, getValues, setValue]);
 
   // If the customer changes after a pass was applied to a line, undo it — the pass is no longer theirs.
   useEffect(() => {
@@ -155,12 +170,27 @@ export function BillingForm() {
     if (!user) return;
     setSubmitting(true);
     try {
-      const { invoiceId, invoiceNumber } = await saveBill({
+      const { invoiceId, invoiceNumber, referral } = await saveBill({
         businessId: user.businessId,
         createdBy: user.uid,
-        input: values,
+        input: { ...values, referrerMobile: showReferral ? values.referrerMobile?.trim() : "" },
       });
       toast.success(`Bill saved — ${invoiceNumber}`);
+      if (referral?.rewardOfferName) {
+        const referrerFirstName = referral.referrerName.split(" ")[0] || "there";
+        const thankYou =
+          `Hi ${referrerFirstName}, thank you for referring ${values.customerName.trim()} to ` +
+          `${profile?.name || "us"}! You've earned "${referral.rewardOfferName}". ` +
+          "Just give your mobile number at your next visit to use it.";
+        toast.success(`${referral.referrerName} earned "${referral.rewardOfferName}"`, {
+          duration: 15000,
+          action: {
+            label: "Tell them on WhatsApp",
+            onClick: () =>
+              window.open(buildWhatsAppLink(referral.referrerMobile, thankYou), "_blank", "noopener,noreferrer"),
+          },
+        });
+      }
 
       const message = buildBillMessage({
         customerName: values.customerName,
@@ -272,6 +302,39 @@ export function BillingForm() {
               </Field>
             )}
           />
+
+          {showReferral && (
+            <Controller
+              name="referrerMobile"
+              control={control}
+              render={({ field, fieldState }) => (
+                <Field data-invalid={fieldState.invalid}>
+                  <FieldLabel htmlFor="referrer-mobile">Referred by (optional)</FieldLabel>
+                  <Input
+                    {...field}
+                    value={field.value ?? ""}
+                    id="referrer-mobile"
+                    inputMode="numeric"
+                    className="h-12 text-base"
+                    placeholder="Mobile number of the customer who referred them"
+                    aria-invalid={fieldState.invalid}
+                  />
+                  {referrer && referrerId !== customerId && (
+                    <p className="text-xs text-success">
+                      {referrer.name} will get &ldquo;{referralRewardOffer.name}&rdquo; free.
+                    </p>
+                  )}
+                  {referrerId && referrerId === customerId && (
+                    <p className="text-xs text-destructive">A customer can&apos;t refer themselves.</p>
+                  )}
+                  {referrerId && !referrer && (
+                    <p className="text-xs text-destructive">No existing customer with this number.</p>
+                  )}
+                  {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
+                </Field>
+              )}
+            />
+          )}
 
           <Controller
             name="paymentMode"

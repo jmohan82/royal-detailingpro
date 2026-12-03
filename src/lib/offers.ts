@@ -213,6 +213,8 @@ interface EntitlementPurchase {
   timeZone: string;
   createdBy: string;
   createdAt: number;
+  /** Referral reward: granted free to the referrer instead of being bought. */
+  referral?: { referralId: string; referredCustomerName: string };
 }
 
 /** Freezes the offer's current terms into a new entitlement. */
@@ -229,7 +231,14 @@ export function buildEntitlement(purchase: EntitlementPurchase): Omit<OfferEntit
     purchaseInvoiceId: purchase.purchaseInvoiceId,
     purchaseInvoiceNumber: purchase.purchaseInvoiceNumber,
     purchaseDate: purchase.purchaseDate,
-    purchasePrice: offer.price,
+    purchasePrice: purchase.referral ? 0 : offer.price,
+    source: purchase.referral ? "referral" : "purchase",
+    ...(purchase.referral
+      ? {
+          referralId: purchase.referral.referralId,
+          referredCustomerName: purchase.referral.referredCustomerName,
+        }
+      : {}),
     activationDate,
     expiryDate,
     activatesAtMs: startOfDayMs(activationDate, timeZone),
