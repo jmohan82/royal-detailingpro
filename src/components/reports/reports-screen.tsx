@@ -5,17 +5,30 @@ import { useMemo, useState } from "react";
 import { DateRangePicker } from "@/components/reports/date-range-picker";
 import { ExpensesReport } from "@/components/reports/expenses-report";
 import { InvoicesReport } from "@/components/reports/invoices-report";
+import { OffersReport } from "@/components/reports/offers-report";
 import { StatCard } from "@/components/shared/stat-card";
+import { useBusinessProfile } from "@/hooks/use-business-profile";
+import { useEntitlements, useRedemptions } from "@/hooks/use-entitlements";
 import { useExpenses } from "@/hooks/use-expenses";
 import { useInvoices } from "@/hooks/use-invoices";
 import { formatCurrency } from "@/lib/currency";
 import { startOfMonthIsoDate, todayIsoDate } from "@/lib/date";
+import { DEFAULT_TIMEZONE, isoDateInTimezone } from "@/lib/timezone";
 import { useAuthStore } from "@/store/auth-store";
 
 export function ReportsScreen() {
   const user = useAuthStore((state) => state.user);
+  const { profile } = useBusinessProfile(user?.businessId);
   const { invoices, loading: invoicesLoading, error: invoicesError } = useInvoices(user?.businessId);
   const { expenses, loading: expensesLoading, error: expensesError } = useExpenses(user?.businessId);
+  const { entitlements, loading: entitlementsLoading, error: entitlementsError } = useEntitlements(
+    user?.businessId,
+    null,
+  );
+  const { redemptions, loading: redemptionsLoading, error: redemptionsError } = useRedemptions(
+    user?.businessId,
+    null,
+  );
 
   const [startDate, setStartDate] = useState(startOfMonthIsoDate());
   const [endDate, setEndDate] = useState(todayIsoDate());
@@ -48,10 +61,11 @@ export function ReportsScreen() {
   const net = totalSales - totalExpenses;
 
   const loading = invoicesLoading || expensesLoading;
+  const todayIso = isoDateInTimezone(Date.now(), profile?.timezone ?? DEFAULT_TIMEZONE);
 
   return (
     <div className="flex flex-col gap-4">
-      {(invoicesError || expensesError) && (
+      {(invoicesError || expensesError || entitlementsError || redemptionsError) && (
         <p className="text-sm text-destructive">
           Couldn&apos;t load report data. Check your connection and reload.
         </p>
@@ -77,6 +91,18 @@ export function ReportsScreen() {
 
       <InvoicesReport invoices={filteredInvoices} loading={loading} />
       <ExpensesReport expenses={filteredExpenses} loading={loading} />
+      {user && (
+        <OffersReport
+          entitlements={entitlements}
+          redemptions={redemptions}
+          startDate={startDate}
+          endDate={endDate}
+          todayIso={todayIso}
+          loading={entitlementsLoading || redemptionsLoading}
+          role={user.role}
+          userId={user.uid}
+        />
+      )}
     </div>
   );
 }

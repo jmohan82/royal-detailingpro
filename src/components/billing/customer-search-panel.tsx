@@ -6,7 +6,6 @@ import type { UseFormSetValue } from "react-hook-form";
 
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { useCustomerDirectory } from "@/hooks/use-customer-directory";
 import { normalizePlate } from "@/lib/normalize";
 import type { Customer } from "@/types/customer";
 import type { Vehicle } from "@/types/vehicle";
@@ -14,7 +13,12 @@ import type { BillingInput } from "@/validation/billing";
 
 interface CustomerSearchPanelProps {
   setValue: UseFormSetValue<BillingInput>;
-  businessId: string | undefined;
+  directory: {
+    customers: Customer[];
+    vehicles: Vehicle[];
+    loading: boolean;
+    error: Error | null;
+  };
 }
 
 type SearchState =
@@ -32,8 +36,8 @@ const MAX_SUGGESTIONS = 8;
  * memory, since Firestore can't do "contains" queries natively and this dataset is small enough
  * (a single shop's customers) for that to be instant.
  */
-export function CustomerSearchPanel({ setValue, businessId }: CustomerSearchPanelProps) {
-  const { customers, vehicles, loading, error } = useCustomerDirectory(businessId);
+export function CustomerSearchPanel({ setValue, directory }: CustomerSearchPanelProps) {
+  const { customers, vehicles, loading, error } = directory;
   const [query, setQuery] = useState("");
 
   const trimmed = query.trim();
