@@ -22,6 +22,7 @@ import { useItems } from "@/hooks/use-items";
 import { useOffers } from "@/hooks/use-offers";
 import { calculateTotals } from "@/lib/billing-math";
 import { normalizeMobile, normalizePlate } from "@/lib/normalize";
+import { pickReferralReward, referralRewardOfferIds } from "@/lib/referrals";
 import { DEFAULT_TIMEZONE, isoDateInTimezone } from "@/lib/timezone";
 import { cn } from "@/lib/utils";
 import { buildBillMessage, buildWhatsAppLink } from "@/lib/whatsapp";
@@ -96,11 +97,14 @@ export function BillingForm() {
 
   // Refer a friend: only offered on a genuinely new customer's first bill (new mobile number AND a
   // car never billed before), and only when a reward is set. The transaction and rules re-check both.
-  const referralRewardOffer = offers.find((offer) => offer.id === profile?.referralRewardOfferId);
+  const rewardOfferIds = referralRewardOfferIds(profile);
+  const referralRewardOffers = offers.filter((offer) => rewardOfferIds.includes(offer.id));
+  const referralsOn = referralRewardOffers.length > 0;
+  const referralReward = pickReferralReward(referralRewardOffers, watchedItems);
   const vehicleId = vehiclePlate ? normalizePlate(vehiclePlate) : null;
   const isReturningVehicle = !!vehicleId && directory.vehicles.some((vehicle) => vehicle.id === vehicleId);
   const isNewCustomer = !!customerId && !directory.loading && !isExistingCustomer;
-  const showReferral = !!referralRewardOffer && isNewCustomer && !isReturningVehicle;
+  const showReferral = referralsOn && isNewCustomer && !isReturningVehicle;
   const referrerId = /^\d{7,15}$/.test(referrerMobile) ? normalizeMobile(referrerMobile) : null;
   const referrer = referrerId ? directory.customers.find((customer) => customer.id === referrerId) : undefined;
 
@@ -308,7 +312,7 @@ export function BillingForm() {
             )}
           />
 
-          {!!referralRewardOffer && isNewCustomer && isReturningVehicle && (
+          {referralsOn && isNewCustomer && isReturningVehicle && (
             <p className="text-xs text-muted-foreground">
               This car has been here before, so this bill can&apos;t count as a referral.
             </p>
@@ -330,9 +334,14 @@ export function BillingForm() {
                     placeholder="Mobile number of the customer who referred them"
                     aria-invalid={fieldState.invalid}
                   />
-                  {referrer && referrerId !== customerId && (
+                  {referrer && referrerId !== customerId && referralReward && (
                     <p className="text-xs text-success">
-                      {referrer.name} will get &ldquo;{referralRewardOffer.name}&rdquo; free.
+                      {referrer.name} will get &ldquo;{referralReward.offer.name}&rdquo; free.
+                    </p>
+                  )}
+                  {referrer && referrerId !== customerId && !referralReward && (
+                    <p className="text-xs text-muted-foreground">
+                      Add the wash they&apos;re paying for. {referrer.name} gets the matching free wash.
                     </p>
                   )}
                   {referrerId && referrerId === customerId && (

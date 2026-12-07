@@ -4,12 +4,12 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Field, FieldLabel } from "@/components/ui/field";
+import { Checkbox } from "@/components/ui/checkbox";
 import { useBusinessProfile } from "@/hooks/use-business-profile";
 import { useReferrals } from "@/hooks/use-referrals";
 import { formatIsoDateShort } from "@/lib/date";
-import { describeOfferTerms } from "@/lib/offers";
-import { saveReferralReward } from "@/services/business-service";
+import { referralRewardOfferIds } from "@/lib/referrals";
+import { saveReferralRewards } from "@/services/business-service";
 import { useAuthStore } from "@/store/auth-store";
 import type { Offer } from "@/types/offer";
 
@@ -20,8 +20,9 @@ interface ReferralRewardCardProps {
 }
 
 /**
- * Refer a friend: pick which offer a customer gets free when someone they referred pays their
- * first bill, and see the referrals recorded so far.
+ * Refer a friend: pick the reward offers (e.g. "Free car wash", "Free bike wash"). The referrer gets
+ * the one that covers the service their friend paid for on the first bill. Also lists the referrals
+ * recorded so far.
  */
 export function ReferralRewardCard({ offers }: ReferralRewardCardProps) {
   const user = useAuthStore((state) => state.user);
@@ -29,15 +30,17 @@ export function ReferralRewardCard({ offers }: ReferralRewardCardProps) {
   const { referrals, loading, error } = useReferrals(user?.businessId);
   const [saving, setSaving] = useState(false);
 
-  const rewardOfferId = profile?.referralRewardOfferId ?? "";
-  const rewardOffer = offers.find((offer) => offer.id === rewardOfferId);
+  const rewardOfferIds = referralRewardOfferIds(profile);
 
-  async function handleChange(offerId: string) {
+  async function toggle(offerId: string) {
     if (!user) return;
+    const next = rewardOfferIds.includes(offerId)
+      ? rewardOfferIds.filter((id) => id !== offerId)
+      : [...rewardOfferIds, offerId];
     setSaving(true);
     try {
-      await saveReferralReward(user.businessId, offerId || null);
-      toast.success(offerId ? "Referral reward saved" : "Referral rewards turned off");
+      await saveReferralRewards(user.businessId, next);
+      toast.success(next.length > 0 ? "Referral rewards saved" : "Referral rewards turned off");
     } catch {
       toast.error("Couldn't save the referral reward. Try again.");
     } finally {
@@ -52,37 +55,44 @@ export function ReferralRewardCard({ offers }: ReferralRewardCardProps) {
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         <p className="text-sm text-muted-foreground">
-          When you bill a new customer, enter who referred them. Once that first bill is saved, the
-          referrer automatically gets the pass below for free.
+          When you bill a new customer, enter who referred them. The referrer gets the reward below
+          that covers what the new customer paid for: a car wash earns the car wash reward, a bike
+          wash the bike wash reward. Only a brand-new customer with a car you haven&apos;t seen before
+          counts, and each customer can be referred only once.
         </p>
 
-        <Field>
-          <FieldLabel htmlFor="referral-reward">Reward for the referrer</FieldLabel>
-          <select
-            id="referral-reward"
-            value={rewardOfferId}
-            disabled={saving || !profile}
-            onChange={(event) => handleChange(event.target.value)}
-            className="h-12 w-full rounded-lg border border-input bg-transparent px-2.5 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
-          >
-            <option value="">Off (no referral rewards)</option>
-            {offers.map((offer) => (
-              <option key={offer.id} value={offer.id}>
-                {offer.name}
-                {offer.active ? "" : " (not on sale)"}
-              </option>
-            ))}
-          </select>
-          {rewardOffer ? (
-            <p className="text-xs text-muted-foreground">{describeOfferTerms(rewardOffer)}</p>
-          ) : (
+        <div className="flex flex-col gap-2">
+          <p className="text-sm font-medium">Rewards for the referrer</p>
+          {offers.length === 0 && (
+            <p className="text-xs text-muted-foreground">Create an offer first.</p>
+          )}
+          {offers.map((offer) => (
+            <label key={offer.id} className="flex items-start gap-3 rounded-md border px-3 py-2">
+              <Checkbox
+                checked={rewardOfferIds.includes(offer.id)}
+                disabled={saving || !profile}
+                onCheckedChange={() => toggle(offer.id)}
+                className="mt-0.5"
+              />
+              <span className="flex flex-col gap-0.5">
+                <span className="text-sm">
+                  {offer.name}
+                  {offer.active ? "" : " (not on sale)"}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  Given when they pay for: {offer.eligibleItemNames.join(", ") || "nothing (no services set)"}
+                </span>
+              </span>
+            </label>
+          ))}
+          {rewardOfferIds.length === 0 && (
             <p className="text-xs text-muted-foreground">
-              Tip: create an offer such as &ldquo;Referral reward: 1 free wash&rdquo; (price 0, 1 visit,
-              valid 3 months) and switch it off so it isn&apos;t sold at billing. It can still be
-              given as a reward.
+              Referrals are off. Tip: create offers such as &ldquo;Referral: free car wash&rdquo; (Car wash
+              only) and &ldquo;Referral: free bike wash&rdquo; (Bike wash only), price 0, 1 visit, valid 3
+              months, and switch them off so they aren&apos;t sold at billing. Then tick both here.
             </p>
           )}
-        </Field>
+        </div>
 
         <div className="flex flex-col gap-2 border-t pt-4">
           <p className="text-sm font-medium">Recent referrals</p>

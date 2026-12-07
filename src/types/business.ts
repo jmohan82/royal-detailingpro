@@ -12,8 +12,11 @@ export interface BusinessProfile {
   /** IANA timezone (e.g. "Asia/Kolkata") used for calendar-month limits and expiry on offers.
    * Unset on older profiles — treated as DEFAULT_TIMEZONE. */
   timezone?: string;
-  /** Offer template granted free to a customer who refers a new customer, on that customer's first
-   * paid bill. Unset or null means referrals are off and the billing screen hides "Referred by". */
+  /** Offers that can be given free to a customer who refers a new customer (e.g. "Free car wash",
+   * "Free bike wash"). The one given is the one covering the service the new customer paid for on
+   * their first bill. Empty means referrals are off and the billing screen hides "Referred by". */
+  referralRewardOfferIds?: string[];
+  /** Older single-reward setting, replaced by referralRewardOfferIds (read only as a fallback). */
   referralRewardOfferId?: string | null;
   updatedAt: number;
   updatedBy: string;

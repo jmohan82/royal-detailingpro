@@ -133,6 +133,14 @@ service cloud.firestore {
       return /databases/$(database)/documents/customers/$(customerId);
     }
 
+    function businessPath(businessId) {
+      return /databases/$(database)/documents/businesses/$(businessId);
+    }
+
+    function offerPath(offerId) {
+      return /databases/$(database)/documents/offers/$(offerId);
+    }
+
     function vehiclePath(vehicleId) {
       return /databases/$(database)/documents/vehicles/$(vehicleId);
     }
@@ -162,16 +170,29 @@ service cloud.firestore {
           == request.resource.data.customerId;
 
       // Referral reward: free, for the referrer, created in the same commit as the referral doc that
-      // names this pass and the referred customer's first bill.
+      // names this pass and the referred customer's first bill. It must be one of the business's
+      // reward offers, with that offer's services, and cover the service the friend paid for (a car
+      // wash earns a free car wash, a bike wash a free bike wash).
       allow create: if isNewUnusedPass()
         && request.resource.data.source == 'referral'
         && request.resource.data.purchasePrice == 0
+        && isReferralRewardOffer(request.resource.data.offerId)
+        && request.resource.data.eligibleItemIds
+          == get(offerPath(request.resource.data.offerId)).data.eligibleItemIds
+        && getAfter(referralPath(request.resource.data.referralId)).data.rewardForItemId
+          in request.resource.data.eligibleItemIds
         && existsAfter(referralPath(request.resource.data.referralId))
         && getAfter(referralPath(request.resource.data.referralId)).data.rewardEntitlementId == entitlementId
         && getAfter(referralPath(request.resource.data.referralId)).data.referrerCustomerId
           == request.resource.data.customerId
         && getAfter(referralPath(request.resource.data.referralId)).data.invoiceId
           == request.resource.data.purchaseInvoiceId;
+
+      function isReferralRewardOffer(offerId) {
+        let business = get(businessPath(userProfile().businessId)).data;
+        return offerId in business.get('referralRewardOfferIds', [])
+          || offerId == business.get('referralRewardOfferId', null);
+      }
 
       function isNewUnusedPass() {
         return isActiveUser()
@@ -315,6 +336,8 @@ service cloud.firestore {
         && getAfter(invoicePath(request.resource.data.invoiceId)).data.customerId == referredId
         && getAfter(invoicePath(request.resource.data.invoiceId)).data.vehicleId
           == request.resource.data.referredVehicleId
+        && (request.resource.data.rewardEntitlementId == null)
+          == (request.resource.data.get('rewardForItemId', null) == null)
         && (request.resource.data.rewardEntitlementId == null
           || getAfter(offerEntitlementPath(request.resource.data.rewardEntitlementId)).data.customerId
             == request.resource.data.referrerCustomerId);

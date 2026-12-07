@@ -21,6 +21,8 @@ export interface Referral {
   billingDate: string;
   /** The free pass given to the referrer, or null if no reward offer was set when the bill was saved. */
   rewardEntitlementId: string | null;
+  /** The paid service on the first bill that decided the reward (e.g. the car wash). */
+  rewardForItemId?: string | null;
   rewardOfferName: string | null;
   createdAt: number;
   createdBy: string;
