@@ -211,8 +211,13 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
 
     let referredBy: string | null = null;
     if (referrerId && referrerSnap && referralSnap) {
+      // A referral only counts for a genuinely new customer: neither their mobile number nor their
+      // car has ever been billed here (a returning car under a new number is not a new customer).
       if (customerSnap.exists()) {
         throw new Error("Referrals can only be added on a new customer's first bill.");
+      }
+      if (vehicleSnap.exists()) {
+        throw new Error("This car has been here before, so it can't count as a referral.");
       }
       const referrer = referrerSnap.data() as { businessId?: string; name?: string; mobile?: string } | undefined;
       if (!referrerSnap.exists() || referrer?.businessId !== businessId) {
@@ -261,6 +266,7 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
         referredCustomerId: customerId,
         referredName: customerName,
         referredMobile: input.customerMobile.trim(),
+        referredVehicleId: vehicleId,
         invoiceId: invoiceRef.id,
         invoiceNumber: number,
         billingDate: input.billingDate,

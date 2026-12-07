@@ -21,7 +21,7 @@ import { useEntitlements } from "@/hooks/use-entitlements";
 import { useItems } from "@/hooks/use-items";
 import { useOffers } from "@/hooks/use-offers";
 import { calculateTotals } from "@/lib/billing-math";
-import { normalizeMobile } from "@/lib/normalize";
+import { normalizeMobile, normalizePlate } from "@/lib/normalize";
 import { DEFAULT_TIMEZONE, isoDateInTimezone } from "@/lib/timezone";
 import { cn } from "@/lib/utils";
 import { buildBillMessage, buildWhatsAppLink } from "@/lib/whatsapp";
@@ -76,6 +76,7 @@ export function BillingForm() {
   const discountType = watch("discountType");
   const discountValue = watch("discountValue");
   const customerMobile = watch("customerMobile");
+  const vehiclePlate = watch("vehiclePlate");
   const referrerMobile = watch("referrerMobile") ?? "";
 
   const totals = useMemo(
@@ -93,9 +94,13 @@ export function BillingForm() {
     isExistingCustomer,
   );
 
-  // Refer a friend: only offered on a new customer's first bill, and only when a reward is set.
+  // Refer a friend: only offered on a genuinely new customer's first bill (new mobile number AND a
+  // car never billed before), and only when a reward is set. The transaction and rules re-check both.
   const referralRewardOffer = offers.find((offer) => offer.id === profile?.referralRewardOfferId);
-  const showReferral = !!referralRewardOffer && !!customerId && !directory.loading && !isExistingCustomer;
+  const vehicleId = vehiclePlate ? normalizePlate(vehiclePlate) : null;
+  const isReturningVehicle = !!vehicleId && directory.vehicles.some((vehicle) => vehicle.id === vehicleId);
+  const isNewCustomer = !!customerId && !directory.loading && !isExistingCustomer;
+  const showReferral = !!referralRewardOffer && isNewCustomer && !isReturningVehicle;
   const referrerId = /^\d{7,15}$/.test(referrerMobile) ? normalizeMobile(referrerMobile) : null;
   const referrer = referrerId ? directory.customers.find((customer) => customer.id === referrerId) : undefined;
 
@@ -302,6 +307,12 @@ export function BillingForm() {
               </Field>
             )}
           />
+
+          {!!referralRewardOffer && isNewCustomer && isReturningVehicle && (
+            <p className="text-xs text-muted-foreground">
+              This car has been here before, so this bill can&apos;t count as a referral.
+            </p>
+          )}
 
           {showReferral && (
             <Controller

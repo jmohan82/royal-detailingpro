@@ -1,6 +1,7 @@
 /**
  * One referral: a new customer who was referred by an existing one. The doc id is the referred
  * customer's id, so a customer can only ever be referred (and earn their referrer a reward) once.
+ * Only a genuinely new customer counts: both their mobile number and their car are new to the business.
  * Written in the same transaction as the referred customer's first bill. Never edited or deleted.
  */
 export interface Referral {
@@ -12,6 +13,8 @@ export interface Referral {
   referredCustomerId: string;
   referredName: string;
   referredMobile: string;
+  /** The referred customer's car, which must also be new to the business (missing on older referrals). */
+  referredVehicleId?: string;
   /** The referred customer's first bill. */
   invoiceId: string;
   invoiceNumber: string;

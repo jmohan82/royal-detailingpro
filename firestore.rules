@@ -133,6 +133,10 @@ service cloud.firestore {
       return /databases/$(database)/documents/customers/$(customerId);
     }
 
+    function vehiclePath(vehicleId) {
+      return /databases/$(database)/documents/vehicles/$(vehicleId);
+    }
+
     function referralPath(referralId) {
       return /databases/$(database)/documents/referrals/$(referralId);
     }
@@ -289,8 +293,9 @@ service cloud.firestore {
     }
 
     // Referrals: id is the referred customer's id, so each customer can be referred only once. Only
-    // created on that customer's first bill (the customer doc didn't exist before this commit), by an
-    // existing customer of this business. Never edited or deleted.
+    // created on a genuinely new customer's first bill: neither the customer doc nor the vehicle doc
+    // existed before this commit (a returning car under a new mobile number doesn't count). The
+    // referrer must be an existing customer of this business. Never edited or deleted.
     match /referrals/{referredId} {
       // resource is null when this customer has never been referred — the billing transaction checks.
       allow read: if isActiveUser() && (resource == null || resource.data.businessId == userProfile().businessId);
@@ -302,10 +307,14 @@ service cloud.firestore {
         && request.resource.data.referrerCustomerId != referredId
         && !exists(customerPath(referredId))
         && existsAfter(customerPath(referredId))
+        && !exists(vehiclePath(request.resource.data.referredVehicleId))
+        && existsAfter(vehiclePath(request.resource.data.referredVehicleId))
         && get(customerPath(request.resource.data.referrerCustomerId)).data.businessId
           == userProfile().businessId
         && existsAfter(invoicePath(request.resource.data.invoiceId))
         && getAfter(invoicePath(request.resource.data.invoiceId)).data.customerId == referredId
+        && getAfter(invoicePath(request.resource.data.invoiceId)).data.vehicleId
+          == request.resource.data.referredVehicleId
         && (request.resource.data.rewardEntitlementId == null
           || getAfter(offerEntitlementPath(request.resource.data.rewardEntitlementId)).data.customerId
             == request.resource.data.referrerCustomerId);
