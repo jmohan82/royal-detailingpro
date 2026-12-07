@@ -25,6 +25,7 @@ import { useOffers } from "@/hooks/use-offers";
 import { calculateTotals } from "@/lib/billing-math";
 import { availablePoints, loyaltySettings, pointsEarned, sortedRewards } from "@/lib/loyalty";
 import { normalizeMobile, normalizePlate } from "@/lib/normalize";
+import { canAccessPage } from "@/lib/permissions";
 import { offerVisitPrice } from "@/lib/offers";
 import { pickReferralReward, referralRewardOfferIds, referralRewardPercent } from "@/lib/referrals";
 import { DEFAULT_TIMEZONE, isoDateInTimezone } from "@/lib/timezone";
@@ -111,6 +112,7 @@ export function BillingForm() {
   const isReturningVehicle = !!vehicleId && directory.vehicles.some((vehicle) => vehicle.id === vehicleId);
   const isNewCustomer = !!customerId && !directory.loading && !isExistingCustomer;
   const showReferral = referralsOn && isNewCustomer && !isReturningVehicle;
+  const canOpenSettings = !!user && canAccessPage(user.role, "settings", profile?.rolePermissions);
   const referrerId = /^\d{7,15}$/.test(referrerMobile) ? normalizeMobile(referrerMobile) : null;
   const referrer = referrerId ? directory.customers.find((customer) => customer.id === referrerId) : undefined;
 
@@ -388,12 +390,18 @@ export function BillingForm() {
           {/* Never hide "Referred by" silently for a new customer: say why it isn't offered. */}
           {!referralsOn && isNewCustomer && !offersLoading && !!profile && (
             <p className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">
-              Referrals are turned off, so &ldquo;Referred by&rdquo; isn&apos;t shown. To reward
-              referrers, tick the reward offers under Refer a Friend in{" "}
-              <Link href="/settings/offers" className="underline">
-                Settings → Offers
-              </Link>
-              .
+              Referrals are turned off, so &ldquo;Referred by&rdquo; isn&apos;t shown.{" "}
+              {canOpenSettings ? (
+                <>
+                  To reward referrers, tick the reward offers under Refer a Friend in{" "}
+                  <Link href="/settings/offers" className="underline">
+                    Settings → Offers
+                  </Link>
+                  .
+                </>
+              ) : (
+                "Ask an admin to turn on referrals."
+              )}
             </p>
           )}
 
