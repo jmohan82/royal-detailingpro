@@ -22,6 +22,14 @@ export function referralRewardOfferIds(
   return profile.referralRewardOfferId ? [profile.referralRewardOfferId] : [];
 }
 
+/** How much of the wash the referral reward covers: 100 = a free wash, 50 = 50% off. */
+export function referralRewardPercent(
+  profile: Pick<BusinessProfile, "referralRewardPercent"> | null | undefined,
+): number {
+  const percent = profile?.referralRewardPercent;
+  return typeof percent === "number" && percent >= 1 && percent <= 100 ? Math.round(percent) : 100;
+}
+
 /**
  * The reward the referrer earns for this bill: the reward offer that covers the service the new
  * customer actually paid for. A paid car wash earns the car-wash reward, a paid bike wash the

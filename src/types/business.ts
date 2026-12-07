@@ -16,6 +16,8 @@ export interface BusinessProfile {
    * "Free bike wash"). The one given is the one covering the service the new customer paid for on
    * their first bill. Empty means referrals are off and the billing screen hides "Referred by". */
   referralRewardOfferIds?: string[];
+  /** How much of the wash the referral reward covers: 100 = a free wash, 50 = 50% off. Unset = 100. */
+  referralRewardPercent?: number;
   /** Older single-reward setting, replaced by referralRewardOfferIds (read only as a fallback). */
   referralRewardOfferId?: string | null;
   updatedAt: number;

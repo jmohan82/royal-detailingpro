@@ -59,6 +59,11 @@ export async function saveRolePermissions(
   await setDoc(doc(db, "businesses", businessId), { rolePermissions }, { merge: true });
 }
 
+/** How much of the wash a referral reward covers: 100 = free, 50 = 50% off. */
+export async function saveReferralRewardPercent(businessId: string, percent: number): Promise<void> {
+  await setDoc(doc(db, "businesses", businessId), { referralRewardPercent: percent }, { merge: true });
+}
+
 /** Sets the offers that can be given as referral rewards — an empty list turns referrals off. */
 export async function saveReferralRewards(businessId: string, offerIds: string[]): Promise<void> {
   await setDoc(

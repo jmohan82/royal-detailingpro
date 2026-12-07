@@ -8,12 +8,13 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { useBusinessProfile } from "@/hooks/use-business-profile";
 import { useReferrals } from "@/hooks/use-referrals";
 import { formatIsoDateShort } from "@/lib/date";
-import { referralRewardOfferIds } from "@/lib/referrals";
-import { saveReferralRewards } from "@/services/business-service";
+import { referralRewardOfferIds, referralRewardPercent } from "@/lib/referrals";
+import { saveReferralRewardPercent, saveReferralRewards } from "@/services/business-service";
 import { useAuthStore } from "@/store/auth-store";
 import type { Offer } from "@/types/offer";
 
 const RECENT_LIMIT = 20;
+const PERCENT_CHOICES = [100, 90, 80, 75, 70, 60, 50, 40, 30, 25, 20, 10];
 
 interface ReferralRewardCardProps {
   offers: Offer[];
@@ -31,6 +32,20 @@ export function ReferralRewardCard({ offers }: ReferralRewardCardProps) {
   const [saving, setSaving] = useState(false);
 
   const rewardOfferIds = referralRewardOfferIds(profile);
+  const rewardPercent = referralRewardPercent(profile);
+
+  async function handlePercentChange(percent: number) {
+    if (!user) return;
+    setSaving(true);
+    try {
+      await saveReferralRewardPercent(user.businessId, percent);
+      toast.success(percent === 100 ? "Referrers now get a free wash" : `Referrers now get ${percent}% off a wash`);
+    } catch {
+      toast.error("Couldn't save the referral reward. Try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
 
   async function toggle(offerId: string) {
     if (!user) return;
@@ -60,6 +75,28 @@ export function ReferralRewardCard({ offers }: ReferralRewardCardProps) {
           wash the bike wash reward. Only a brand-new customer with a car you haven&apos;t seen before
           counts, and each customer can be referred only once.
         </p>
+
+        <div className="flex flex-col gap-2">
+          <label htmlFor="referral-percent" className="text-sm font-medium">
+            Reward value
+          </label>
+          <select
+            id="referral-percent"
+            value={rewardPercent}
+            disabled={saving || !profile}
+            onChange={(event) => handlePercentChange(Number(event.target.value))}
+            className="h-12 w-full rounded-lg border border-input bg-transparent px-2.5 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+          >
+            {PERCENT_CHOICES.map((percent) => (
+              <option key={percent} value={percent}>
+                {percent === 100 ? "Full wash free (100%)" : `${percent}% off the wash`}
+              </option>
+            ))}
+          </select>
+          <p className="text-xs text-muted-foreground">
+            Applies to referrals saved from now on. Rewards already given keep their value.
+          </p>
+        </div>
 
         <div className="flex flex-col gap-2">
           <p className="text-sm font-medium">Rewards for the referrer</p>

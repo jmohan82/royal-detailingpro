@@ -18,7 +18,7 @@ export interface BillLineItem {
   /** Offer purchase: the entitlement this bill created (set when saved). */
   grantedEntitlementId?: string;
   /** Offer visit: the entitlement redeemed against this line, the offer's name, and what the
-   * line would have cost without it (the line itself is billed at 0). */
+   * line would have cost without it (the line is billed at 0, or the rest after a % off reward). */
   redeemedEntitlementId?: string;
   offerName?: string;
   listPrice?: number;

@@ -54,6 +54,8 @@ export interface OfferEntitlement {
   /** Referral reward only: the referrals doc id (the referred friend's customer id) and their name. */
   referralId?: string;
   referredCustomerName?: string;
+  /** Referral reward only: percent off the service on each visit. Unset means the visit is free. */
+  discountPercent?: number;
   activationDate: string;
   /** Last day (inclusive) the pass can be used, in the business timezone. */
   expiryDate: string;

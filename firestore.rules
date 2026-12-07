@@ -166,17 +166,20 @@ service cloud.firestore {
 
       // Bought on a bill: must be created in the same commit as the purchase invoice, starting unused.
       allow create: if isNewUnusedPass()
+        && !('discountPercent' in request.resource.data)
         && getAfter(invoicePath(request.resource.data.purchaseInvoiceId)).data.customerId
           == request.resource.data.customerId;
 
       // Referral reward: free, for the referrer, created in the same commit as the referral doc that
       // names this pass and the referred customer's first bill. It must be one of the business's
       // reward offers, with that offer's services, and cover the service the friend paid for (a car
-      // wash earns a free car wash, a bike wash a free bike wash).
+      // wash earns a car wash reward, a bike wash a bike wash reward). Its value is the business's
+      // referral reward percent: no discountPercent (a free wash) when that is 100, else e.g. 50.
       allow create: if isNewUnusedPass()
         && request.resource.data.source == 'referral'
         && request.resource.data.purchasePrice == 0
         && isReferralRewardOffer(request.resource.data.offerId)
+        && isReferralRewardValue(request.resource.data.get('discountPercent', 100))
         && request.resource.data.eligibleItemIds
           == get(offerPath(request.resource.data.offerId)).data.eligibleItemIds
         && getAfter(referralPath(request.resource.data.referralId)).data.rewardForItemId
@@ -192,6 +195,10 @@ service cloud.firestore {
         let business = get(businessPath(userProfile().businessId)).data;
         return offerId in business.get('referralRewardOfferIds', [])
           || offerId == business.get('referralRewardOfferId', null);
+      }
+
+      function isReferralRewardValue(percent) {
+        return percent == get(businessPath(userProfile().businessId)).data.get('referralRewardPercent', 100);
       }
 
       function isNewUnusedPass() {

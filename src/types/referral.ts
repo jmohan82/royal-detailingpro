@@ -24,6 +24,8 @@ export interface Referral {
   /** The paid service on the first bill that decided the reward (e.g. the car wash). */
   rewardForItemId?: string | null;
   rewardOfferName: string | null;
+  /** Percent off the reward gives (100 = free). Missing on older referrals, which were all free. */
+  rewardPercent?: number | null;
   createdAt: number;
   createdBy: string;
 }

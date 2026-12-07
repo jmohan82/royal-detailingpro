@@ -11,6 +11,13 @@ import type {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** What a service costs on a visit covered by this pass: 0 for a full pass, or the rest after a
+ * percentage-off referral reward (e.g. 50% off a ₹400 wash → ₹200). */
+export function offerVisitPrice(listPrice: number, discountPercent: number | undefined): number {
+  const percent = discountPercent ?? 100;
+  return Math.round(listPrice * (100 - percent)) / 100;
+}
+
 function parseIsoDate(isoDate: string): [number, number, number] {
   const [year, month, day] = isoDate.split("-").map(Number);
   return [year, month, day];
@@ -214,7 +221,7 @@ interface EntitlementPurchase {
   createdBy: string;
   createdAt: number;
   /** Referral reward: granted free to the referrer instead of being bought. */
-  referral?: { referralId: string; referredCustomerName: string };
+  referral?: { referralId: string; referredCustomerName: string; discountPercent: number };
 }
 
 /** Freezes the offer's current terms into a new entitlement. */
@@ -227,7 +234,10 @@ export function buildEntitlement(purchase: EntitlementPurchase): Omit<OfferEntit
     customerName: purchase.customerName,
     customerMobile: purchase.customerMobile,
     offerId: offer.id,
-    offerName: offer.name,
+    offerName:
+      purchase.referral && purchase.referral.discountPercent < 100
+        ? `${offer.name} (${purchase.referral.discountPercent}% off)`
+        : offer.name,
     purchaseInvoiceId: purchase.purchaseInvoiceId,
     purchaseInvoiceNumber: purchase.purchaseInvoiceNumber,
     purchaseDate: purchase.purchaseDate,
@@ -237,6 +247,9 @@ export function buildEntitlement(purchase: EntitlementPurchase): Omit<OfferEntit
       ? {
           referralId: purchase.referral.referralId,
           referredCustomerName: purchase.referral.referredCustomerName,
+          ...(purchase.referral.discountPercent < 100
+            ? { discountPercent: purchase.referral.discountPercent }
+            : {}),
         }
       : {}),
     activationDate,

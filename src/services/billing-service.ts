@@ -3,13 +3,14 @@ import { collection, doc, increment, runTransaction } from "firebase/firestore";
 import { calculateTotals, round2 } from "@/lib/billing-math";
 import { db } from "@/lib/firebase/config";
 import { normalizeMobile, normalizePlate } from "@/lib/normalize";
-import { pickReferralReward, referralRewardOfferIds } from "@/lib/referrals";
+import { pickReferralReward, referralRewardOfferIds, referralRewardPercent } from "@/lib/referrals";
 import {
   applyRedemption,
   buildEntitlement,
   getRedemptionBlockReason,
   isOfferEligible,
   monthKeyOf,
+  offerVisitPrice,
 } from "@/lib/offers";
 import { DEFAULT_TIMEZONE, isoDateInTimezone } from "@/lib/timezone";
 import type { BillLineItem } from "@/types/billing";
@@ -185,6 +186,9 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
       }
       const blockReason = getRedemptionBlockReason(entitlement, line.itemId, today);
       if (blockReason) throw new Error(`${entitlement.offerName}: ${blockReason}`);
+      if (round2(line.price) !== offerVisitPrice(line.listPrice ?? 0, entitlement.discountPercent)) {
+        throw new Error(`The price for "${line.name}" doesn't match ${entitlement.offerName} — undo the offer and apply it again.`);
+      }
 
       const ledgerId = `${entitlement.id}_${invoiceRef.id}`;
       redeemedOfferNames.set(entitlement.id, entitlement.offerName);
@@ -237,6 +241,7 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
         .map((snap) => ({ id: snap.id, ...(snap.data() as Omit<Offer, "id">) }))
         .filter((offer) => offer.businessId === businessId);
       const reward = pickReferralReward(rewardOffers, input.items);
+      const rewardPercent = referralRewardPercent(businessSnap?.data());
 
       let rewardEntitlementId: string | null = null;
       let rewardOfferName: string | null = null;
@@ -244,7 +249,7 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
         const rewardOffer = reward.offer;
         const rewardRef = doc(collection(db, "offerEntitlements"));
         rewardEntitlementId = rewardRef.id;
-        rewardOfferName = rewardOffer.name;
+        rewardOfferName = rewardPercent < 100 ? `${rewardOffer.name} (${rewardPercent}% off)` : rewardOffer.name;
         transaction.set(
           rewardRef,
           buildEntitlement({
@@ -259,7 +264,7 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
             timeZone,
             createdBy,
             createdAt: now,
-            referral: { referralId: customerId, referredCustomerName: customerName },
+            referral: { referralId: customerId, referredCustomerName: customerName, discountPercent: rewardPercent },
           }),
         );
       }
@@ -274,6 +279,7 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
         referredMobile: input.customerMobile.trim(),
         referredVehicleId: vehicleId,
         rewardForItemId: reward?.itemId ?? null,
+        rewardPercent: reward ? rewardPercent : null,
         invoiceId: invoiceRef.id,
         invoiceNumber: number,
         billingDate: input.billingDate,

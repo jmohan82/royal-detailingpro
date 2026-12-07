@@ -22,7 +22,8 @@ import { useItems } from "@/hooks/use-items";
 import { useOffers } from "@/hooks/use-offers";
 import { calculateTotals } from "@/lib/billing-math";
 import { normalizeMobile, normalizePlate } from "@/lib/normalize";
-import { pickReferralReward, referralRewardOfferIds } from "@/lib/referrals";
+import { offerVisitPrice } from "@/lib/offers";
+import { pickReferralReward, referralRewardOfferIds, referralRewardPercent } from "@/lib/referrals";
 import { DEFAULT_TIMEZONE, isoDateInTimezone } from "@/lib/timezone";
 import { cn } from "@/lib/utils";
 import { buildBillMessage, buildWhatsAppLink } from "@/lib/whatsapp";
@@ -101,6 +102,7 @@ export function BillingForm() {
   const referralRewardOffers = offers.filter((offer) => rewardOfferIds.includes(offer.id));
   const referralsOn = referralRewardOffers.length > 0;
   const referralReward = pickReferralReward(referralRewardOffers, watchedItems);
+  const rewardPercent = referralRewardPercent(profile);
   const vehicleId = vehiclePlate ? normalizePlate(vehiclePlate) : null;
   const isReturningVehicle = !!vehicleId && directory.vehicles.some((vehicle) => vehicle.id === vehicleId);
   const isNewCustomer = !!customerId && !directory.loading && !isExistingCustomer;
@@ -165,7 +167,7 @@ export function BillingForm() {
     setValue(`items.${index}.offerName`, entitlement.offerName);
     setValue(`items.${index}.redeemedEntitlementId`, entitlement.id);
     setValue(`items.${index}.quantity`, 1);
-    setValue(`items.${index}.price`, 0);
+    setValue(`items.${index}.price`, offerVisitPrice(watchedItems[index].price, entitlement.discountPercent));
   }
 
   function handleClearOffer(index: number) {
@@ -336,12 +338,13 @@ export function BillingForm() {
                   />
                   {referrer && referrerId !== customerId && referralReward && (
                     <p className="text-xs text-success">
-                      {referrer.name} will get &ldquo;{referralReward.offer.name}&rdquo; free.
+                      {referrer.name} will get &ldquo;{referralReward.offer.name}&rdquo;
+                      {rewardPercent < 100 ? ` at ${rewardPercent}% off.` : " free."}
                     </p>
                   )}
                   {referrer && referrerId !== customerId && !referralReward && (
                     <p className="text-xs text-muted-foreground">
-                      Add the wash they&apos;re paying for. {referrer.name} gets the matching free wash.
+                      Add the wash they&apos;re paying for. {referrer.name} gets the matching wash reward.
                     </p>
                   )}
                   {referrerId && referrerId === customerId && (
