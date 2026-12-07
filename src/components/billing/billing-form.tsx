@@ -10,6 +10,7 @@ import { AdjustmentInput } from "@/components/billing/adjustment-input";
 import { BillItemsList } from "@/components/billing/bill-items-list";
 import { CustomerSearchPanel } from "@/components/billing/customer-search-panel";
 import { ItemSearch } from "@/components/billing/item-search";
+import { LoyaltyPanel } from "@/components/billing/loyalty-panel";
 import { OffersPanel } from "@/components/billing/offers-panel";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -21,6 +22,7 @@ import { useEntitlements } from "@/hooks/use-entitlements";
 import { useItems } from "@/hooks/use-items";
 import { useOffers } from "@/hooks/use-offers";
 import { calculateTotals } from "@/lib/billing-math";
+import { availablePoints, loyaltySettings, pointsEarned, sortedRewards } from "@/lib/loyalty";
 import { normalizeMobile, normalizePlate } from "@/lib/normalize";
 import { offerVisitPrice } from "@/lib/offers";
 import { pickReferralReward, referralRewardOfferIds, referralRewardPercent } from "@/lib/referrals";
@@ -29,6 +31,7 @@ import { cn } from "@/lib/utils";
 import { buildBillMessage, buildWhatsAppLink } from "@/lib/whatsapp";
 import { saveBill } from "@/services/billing-service";
 import { useAuthStore } from "@/store/auth-store";
+import type { LoyaltyReward } from "@/types/business";
 import type { Item } from "@/types/item";
 import type { Offer, OfferEntitlement } from "@/types/offer";
 import { type BillingInput, billingSchema, paymentModes } from "@/validation/billing";
@@ -116,6 +119,40 @@ export function BillingForm() {
     watchedItems.flatMap((line) => (line.type === "offer" && line.offerId ? [line.offerId] : [])),
   );
 
+  // Loyalty points: the balance comes from the live customer directory (expired points count as 0).
+  // The transaction and rules re-check the balance, the reward's cost and the no-stacking rule.
+  const loyalty = loyaltySettings(profile);
+  const loyaltyRewards = sortedRewards(loyalty);
+  const billingCustomer = customerId ? directory.customers.find((customer) => customer.id === customerId) : undefined;
+  const loyaltyPoints = availablePoints(billingCustomer, Date.now());
+  const loyaltyExpiryIso =
+    loyaltyPoints > 0 && billingCustomer?.loyaltyExpiresAtMs
+      ? isoDateInTimezone(billingCustomer.loyaltyExpiresAtMs, timeZone)
+      : null;
+  const pointsThisBill = loyalty.enabled ? pointsEarned(watchedItems, totals.grandTotal, loyalty.rupeesPerPoint) : 0;
+  const pointsSpent = watchedItems.reduce((sum, line) => sum + (line.loyaltyRewardId ? (line.loyaltyPoints ?? 0) : 0), 0);
+  const usesReferralPass = watchedItems.some(
+    (line) =>
+      line.redeemedEntitlementId &&
+      entitlements.find((entitlement) => entitlement.id === line.redeemedEntitlementId)?.source === "referral",
+  );
+  const loyaltyBlockReason = usesReferralPass
+    ? "Can't use points on the same bill as a referral reward."
+    : null;
+
+  // If the customer changes (or their balance drops) after a reward was applied, undo it.
+  useEffect(() => {
+    watchedItems.forEach((line, index) => {
+      if (line.loyaltyRewardId && (!loyalty.enabled || (line.loyaltyPoints ?? 0) > loyaltyPoints)) {
+        setValue(`items.${index}.price`, line.listPrice ?? 0);
+        setValue(`items.${index}.loyaltyRewardId`, undefined);
+        setValue(`items.${index}.loyaltyPoints`, undefined);
+        setValue(`items.${index}.offerName`, undefined);
+        setValue(`items.${index}.listPrice`, undefined);
+      }
+    });
+  }, [loyalty.enabled, loyaltyPoints, watchedItems, setValue]);
+
   // The referral field only exists for a new customer — clear it when it's hidden so a stale (or
   // invalid) value can't be saved or block the bill.
   useEffect(() => {
@@ -177,16 +214,40 @@ export function BillingForm() {
     setValue(`items.${index}.listPrice`, undefined);
   }
 
+  function handleUseReward(index: number, reward: LoyaltyReward) {
+    setValue(`items.${index}.listPrice`, watchedItems[index].price);
+    setValue(`items.${index}.offerName`, reward.name);
+    setValue(`items.${index}.loyaltyRewardId`, reward.id);
+    setValue(`items.${index}.loyaltyPoints`, reward.points);
+    setValue(`items.${index}.quantity`, 1);
+    setValue(`items.${index}.price`, 0);
+  }
+
+  function handleClearReward(index: number) {
+    setValue(`items.${index}.price`, watchedItems[index].listPrice ?? 0);
+    setValue(`items.${index}.loyaltyRewardId`, undefined);
+    setValue(`items.${index}.loyaltyPoints`, undefined);
+    setValue(`items.${index}.offerName`, undefined);
+    setValue(`items.${index}.listPrice`, undefined);
+  }
+
   async function onSubmit(values: BillingInput) {
     if (!user) return;
     setSubmitting(true);
     try {
-      const { invoiceId, invoiceNumber, referral } = await saveBill({
+      const { invoiceId, invoiceNumber, referral, loyalty: loyaltyResult } = await saveBill({
         businessId: user.businessId,
         createdBy: user.uid,
         input: { ...values, referrerMobile: showReferral ? values.referrerMobile?.trim() : "" },
       });
       toast.success(`Bill saved — ${invoiceNumber}`);
+      if (loyaltyResult && (loyaltyResult.earned > 0 || loyaltyResult.redeemed > 0)) {
+        const parts = [
+          loyaltyResult.earned > 0 ? `+${loyaltyResult.earned}` : null,
+          loyaltyResult.redeemed > 0 ? `−${loyaltyResult.redeemed}` : null,
+        ].filter(Boolean);
+        toast.success(`Loyalty points ${parts.join(" ")} · balance ${loyaltyResult.balance}`);
+      }
       if (referral?.rewardOfferName) {
         const referrerFirstName = referral.referrerName.split(" ")[0] || "there";
         const thankYou =
@@ -209,13 +270,22 @@ export function BillingForm() {
         invoiceNumber,
         billingDate: values.billingDate,
         items: values.items.map((line) =>
-          line.redeemedEntitlementId ? { ...line, name: `${line.name} (offer visit)` } : line,
+          line.redeemedEntitlementId
+            ? { ...line, name: `${line.name} (offer visit)` }
+            : line.loyaltyRewardId
+              ? { ...line, name: `${line.name} (${line.loyaltyPoints} loyalty points)` }
+              : line,
         ),
         subtotal: totals.subtotal,
         discountAmount: totals.discountAmount,
         taxAmount: totals.taxAmount,
         grandTotal: totals.grandTotal,
         paymentMode: values.paymentMode,
+        loyalty: loyaltyResult && loyaltyResult.balance > 0 ? loyaltyResult : null,
+        nextReward: loyaltyResult
+          ? loyaltyRewards.find((reward) => reward.points > loyaltyResult.balance) ?? null
+          : null,
+        timeZone,
       });
       window.open(buildWhatsAppLink(values.customerMobile, message), "_blank", "noopener,noreferrer");
 
@@ -399,6 +469,17 @@ export function BillingForm() {
         />
       )}
 
+      {loyalty.enabled && customerId && (
+        <LoyaltyPanel
+          points={loyaltyPoints}
+          expiryIso={loyaltyExpiryIso}
+          rewards={loyaltyRewards}
+          earning={pointsThisBill}
+          spending={pointsSpent}
+          isNewCustomer={!isExistingCustomer}
+        />
+      )}
+
       <Card>
         <CardHeader>
           <CardTitle className="text-lg">Items</CardTitle>
@@ -419,6 +500,11 @@ export function BillingForm() {
             todayIso={todayIso}
             onUseOffer={handleUseOffer}
             onClearOffer={handleClearOffer}
+            loyaltyRewards={loyalty.enabled ? loyaltyRewards : []}
+            loyaltyPoints={loyaltyPoints}
+            loyaltyBlockReason={loyaltyBlockReason}
+            onUseReward={handleUseReward}
+            onClearReward={handleClearReward}
           />
           {formState.errors.items && (
             <p className="text-sm text-destructive">{formState.errors.items.message}</p>

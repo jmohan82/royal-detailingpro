@@ -40,6 +40,10 @@ export function buildBillMessage(params: {
   taxAmount: number;
   grandTotal: number;
   paymentMode: string;
+  /** Loyalty points on this bill, when the customer has a balance. */
+  loyalty?: { earned: number; redeemed: number; balance: number; expiresAtMs: number } | null;
+  nextReward?: { name: string; points: number } | null;
+  timeZone?: string;
 }): string {
   const {
     customerName,
@@ -52,7 +56,26 @@ export function buildBillMessage(params: {
     taxAmount,
     grandTotal,
     paymentMode,
+    loyalty,
+    nextReward,
   } = params;
+
+  const loyaltyLines: string[] = [];
+  if (loyalty) {
+    loyaltyLines.push("");
+    if (loyalty.earned > 0) loyaltyLines.push(`Loyalty points earned: ${loyalty.earned}`);
+    if (loyalty.redeemed > 0) loyaltyLines.push(`Loyalty points used: ${loyalty.redeemed}`);
+    const expiry = new Intl.DateTimeFormat("en-IN", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      timeZone: params.timeZone,
+    }).format(new Date(loyalty.expiresAtMs));
+    loyaltyLines.push(`Points balance: ${loyalty.balance} (valid till ${expiry})`);
+    if (nextReward) {
+      loyaltyLines.push(`Only ${nextReward.points - loyalty.balance} more points to your next reward: ${nextReward.name}!`);
+    }
+  }
 
   const lines = items.map(
     (item) => `${item.name} x${item.quantity} - Rs.${(item.quantity * item.price).toFixed(2)}`,
@@ -71,6 +94,7 @@ export function buildBillMessage(params: {
     `Tax: +Rs.${taxAmount.toFixed(2)}`,
     `Total: Rs.${grandTotal.toFixed(2)}`,
     `Payment: ${paymentMode}`,
+    ...loyaltyLines,
     "",
     "We hope you're happy with the results. See you again soon!",
   ].join("\n");

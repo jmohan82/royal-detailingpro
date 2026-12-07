@@ -1,5 +1,25 @@
 import type { RolePermissions } from "@/lib/permissions";
 
+/** One loyalty reward level, e.g. "Free car wash" for 100 points, covering the Car wash services. */
+export interface LoyaltyReward {
+  id: string;
+  name: string;
+  points: number;
+  /** The services this reward makes free (one of them, once, per redemption). */
+  itemIds: string[];
+  itemNames: string[];
+}
+
+export interface LoyaltySettings {
+  enabled: boolean;
+  /** Rupees paid per point earned (10 = 1 point per ₹10). */
+  rupeesPerPoint: number;
+  /** Points expire when the customer hasn't earned any for this many months. */
+  expiryMonths: number;
+  /** Keyed by reward id, so security rules can look a reward up directly. */
+  rewards: Record<string, LoyaltyReward>;
+}
+
 export interface BusinessProfile {
   id: string;
   name: string;
@@ -20,6 +40,8 @@ export interface BusinessProfile {
   referralRewardPercent?: number;
   /** Older single-reward setting, replaced by referralRewardOfferIds (read only as a fallback). */
   referralRewardOfferId?: string | null;
+  /** Loyalty points. Unset or enabled: false = off. */
+  loyalty?: Partial<LoyaltySettings>;
   updatedAt: number;
   updatedBy: string;
   /** Which pages Manager and Billing roles can open. Admins always have full access. */

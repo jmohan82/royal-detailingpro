@@ -78,8 +78,32 @@ service cloud.firestore {
       // resource is null for a doc that doesn't exist yet. The billing transaction reads the
       // customer/vehicle first to decide create vs. merge, so a first-time customer must get through.
       allow read: if isActiveUser() && (resource == null || resource.data.businessId == userProfile().businessId);
-      allow create, update: if isActiveUser() && request.resource.data.businessId == userProfile().businessId;
+      allow create: if isActiveUser() && request.resource.data.businessId == userProfile().businessId
+        && (loyaltyUnchanged({}) || isLoyaltyChange({}));
+      allow update: if isActiveUser() && request.resource.data.businessId == userProfile().businessId
+        && (loyaltyUnchanged(resource.data) || isLoyaltyChange(resource.data));
       allow delete: if false;
+
+      function loyaltyUnchanged(before) {
+        let after = request.resource.data;
+        return after.get('loyaltyPoints', 0) == before.get('loyaltyPoints', 0)
+          && after.get('loyaltyExpiresAtMs', 0) == before.get('loyaltyExpiresAtMs', 0)
+          && after.get('loyaltyLastInvoiceId', null) == before.get('loyaltyLastInvoiceId', null);
+      }
+
+      // The points balance only changes together with a NEW loyaltyTransactions doc for this
+      // customer, written in the same commit, whose balance and expiry it copies (that doc's own
+      // rule checks the points math).
+      function isLoyaltyChange(before) {
+        let after = request.resource.data;
+        let txId = after.loyaltyLastInvoiceId;
+        let tx = getAfter(loyaltyPath(txId)).data;
+        return txId != before.get('loyaltyLastInvoiceId', null)
+          && !exists(loyaltyPath(txId))
+          && tx.customerId == customerId
+          && after.loyaltyPoints == tx.balanceAfter
+          && after.loyaltyExpiresAtMs == tx.expiresAtMs;
+      }
     }
 
     match /vehicles/{vehicleId} {
@@ -147,6 +171,10 @@ service cloud.firestore {
 
     function referralPath(referralId) {
       return /databases/$(database)/documents/referrals/$(referralId);
+    }
+
+    function loyaltyPath(invoiceId) {
+      return /databases/$(database)/documents/loyaltyTransactions/$(invoiceId);
     }
 
     // Offer templates (Settings → Offers). Never deleted — switch them off instead. Passes already
@@ -350,6 +378,83 @@ service cloud.firestore {
             == request.resource.data.referrerCustomerId);
 
       allow update, delete: if false;
+    }
+
+    // Loyalty points: one doc per bill that earned or used points (id = invoice id), never edited or
+    // deleted. It is the only way the customer's balance can change (see customers above).
+    //  - earned: at most 1 point per rupeesPerPoint of the bill's grand total
+    //  - pointsBefore: no more than the customer's stored balance, and 0 once it has expired
+    //  - redeemed: 0, or exactly one reward level's points for a service that level covers, and
+    //    never more than the customer has
+    //  - balanceAfter = pointsBefore - redeemed + earned
+    //  - expiry: pushed out (at most the expiry period from now) only when points are earned
+    match /loyaltyTransactions/{invoiceId} {
+      allow read: if isActiveUser() && resource.data.businessId == userProfile().businessId;
+
+      allow create: if isActiveUser()
+        && request.resource.data.businessId == userProfile().businessId
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.invoiceId == invoiceId
+        && loyaltyOn()
+        && existsAfter(invoicePath(invoiceId))
+        && getAfter(invoicePath(invoiceId)).data.customerId == request.resource.data.customerId
+        && getAfter(customerPath(request.resource.data.customerId)).data.loyaltyLastInvoiceId == invoiceId
+        && validEarned(request.resource.data.earned)
+        && validPointsBefore(request.resource.data.pointsBefore)
+        && validRedemption(request.resource.data)
+        && request.resource.data.balanceAfter
+          == request.resource.data.pointsBefore - request.resource.data.redeemed + request.resource.data.earned
+        && validExpiry(request.resource.data);
+
+      allow update, delete: if false;
+
+      function loyalty() {
+        return get(businessPath(userProfile().businessId)).data.loyalty;
+      }
+
+      function loyaltyOn() {
+        return get(businessPath(userProfile().businessId)).data.get('loyalty', {}).get('enabled', false) == true;
+      }
+
+      function storedCustomer() {
+        return get(customerPath(request.resource.data.customerId)).data;
+      }
+
+      function hadCustomer() {
+        return exists(customerPath(request.resource.data.customerId));
+      }
+
+      function validEarned(earned) {
+        return earned is int
+          && earned >= 0
+          && earned <= math.floor(getAfter(invoicePath(invoiceId)).data.grandTotal / loyalty().get('rupeesPerPoint', 10));
+      }
+
+      function validPointsBefore(points) {
+        return points is int
+          && points >= 0
+          && (points == 0
+            || (hadCustomer()
+              && storedCustomer().get('loyaltyExpiresAtMs', 0) >= request.time.toMillis()
+              && points <= storedCustomer().get('loyaltyPoints', 0)));
+      }
+
+      function validRedemption(tx) {
+        return (tx.redeemed == 0 && tx.rewardId == null)
+          || (tx.rewardId is string
+            && tx.redeemed == loyalty().rewards[tx.rewardId].points
+            && tx.rewardItemId in loyalty().rewards[tx.rewardId].itemIds
+            && tx.redeemed > 0
+            && tx.redeemed <= tx.pointsBefore);
+      }
+
+      function validExpiry(tx) {
+        return tx.earned > 0
+          ? (tx.expiresAtMs > request.time.toMillis()
+            && tx.expiresAtMs <= request.time.toMillis()
+              + (loyalty().get('expiryMonths', 12) * 31 + 1) * 86400000)
+          : tx.expiresAtMs == (hadCustomer() ? storedCustomer().get('loyaltyExpiresAtMs', 0) : 0);
+      }
     }
 
     match /{document=**} {

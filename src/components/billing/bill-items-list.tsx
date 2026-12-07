@@ -1,6 +1,6 @@
 "use client";
 
-import { Minus, Plus, Tag, Trash2, Undo2 } from "lucide-react";
+import { Award, Minus, Plus, Tag, Trash2, Undo2 } from "lucide-react";
 import type { Control, UseFieldArrayRemove } from "react-hook-form";
 import { Controller } from "react-hook-form";
 
@@ -12,6 +12,7 @@ import {
   remainingVisits,
   resolveEntitlementStatus,
 } from "@/lib/offers";
+import type { LoyaltyReward } from "@/types/business";
 import type { OfferEntitlement } from "@/types/offer";
 import type { BillingInput } from "@/validation/billing";
 
@@ -26,6 +27,13 @@ interface BillItemsListProps {
   todayIso: string;
   onUseOffer: (index: number, entitlement: OfferEntitlement) => void;
   onClearOffer: (index: number) => void;
+  /** Loyalty: the reward levels, the customer's points, why points can't be used (or null), and
+   * the use/undo callbacks. A bill can use one reward. */
+  loyaltyRewards: LoyaltyReward[];
+  loyaltyPoints: number;
+  loyaltyBlockReason: string | null;
+  onUseReward: (index: number, reward: LoyaltyReward) => void;
+  onClearReward: (index: number) => void;
 }
 
 export function BillItemsList({
@@ -37,6 +45,11 @@ export function BillItemsList({
   todayIso,
   onUseOffer,
   onClearOffer,
+  loyaltyRewards,
+  loyaltyPoints,
+  loyaltyBlockReason,
+  onUseReward,
+  onClearReward,
 }: BillItemsListProps) {
   if (fields.length === 0) {
     return (
@@ -47,6 +60,7 @@ export function BillItemsList({
   }
 
   const usedEntitlementIds = new Set(lines.map((line) => line.redeemedEntitlementId).filter(Boolean));
+  const rewardUsed = lines.some((line) => line.loyaltyRewardId);
 
   return (
     <ul className="flex flex-col gap-3">
@@ -56,8 +70,14 @@ export function BillItemsList({
         const redeemedEntitlement = line?.redeemedEntitlementId
           ? entitlements.find((entitlement) => entitlement.id === line.redeemedEntitlementId)
           : undefined;
+        const isRewardLine = !!line?.loyaltyRewardId;
+        const isCovered = !!line?.redeemedEntitlementId || isRewardLine;
+        const matchingRewards =
+          field.type === "service" && !isCovered && !rewardUsed
+            ? loyaltyRewards.filter((reward) => reward.itemIds.includes(field.itemId))
+            : [];
         const usablePasses =
-          !isOffer && !line?.redeemedEntitlementId
+          !isOffer && !isCovered
             ? entitlements.filter(
                 (entitlement) =>
                   entitlement.eligibleItemIds.includes(field.itemId) &&
@@ -122,7 +142,7 @@ export function BillItemsList({
                         variant="ghost"
                         size="icon"
                         className="size-10 rounded-none"
-                        disabled={!!line?.redeemedEntitlementId}
+                        disabled={isCovered}
                         onClick={() => qtyField.onChange(Math.max(1, Number(qtyField.value) - 1))}
                         aria-label="Decrease quantity"
                       >
@@ -133,7 +153,7 @@ export function BillItemsList({
                         inputMode="numeric"
                         min={1}
                         value={qtyField.value}
-                        disabled={!!line?.redeemedEntitlementId}
+                        disabled={isCovered}
                         onChange={(event) => qtyField.onChange(Number(event.target.value))}
                         className="h-10 w-14 rounded-none border-x-0 text-center"
                       />
@@ -142,7 +162,7 @@ export function BillItemsList({
                         variant="ghost"
                         size="icon"
                         className="size-10 rounded-none"
-                        disabled={!!line?.redeemedEntitlementId}
+                        disabled={isCovered}
                         onClick={() => qtyField.onChange(Number(qtyField.value) + 1)}
                         aria-label="Increase quantity"
                       >
@@ -160,7 +180,7 @@ export function BillItemsList({
                       inputMode="decimal"
                       min={0}
                       value={priceField.value}
-                      disabled={!!line?.redeemedEntitlementId}
+                      disabled={isCovered}
                       onChange={(event) => priceField.onChange(Number(event.target.value))}
                       className="h-10 flex-1"
                     />
@@ -191,6 +211,55 @@ export function BillItemsList({
               </div>
             )}
 
+            {isRewardLine && line && (
+              <div className="mt-3 flex items-center justify-between gap-2 rounded-md bg-muted px-3 py-2">
+                <div className="flex flex-col gap-1">
+                  <Badge className="w-fit">
+                    <Award />
+                    Loyalty reward
+                  </Badge>
+                  <p className="text-xs text-muted-foreground">
+                    {line.offerName} · {line.loyaltyPoints} points
+                    {line.listPrice !== undefined && ` · saves ₹${line.listPrice.toFixed(2)}`}
+                  </p>
+                </div>
+                <Button type="button" variant="ghost" size="sm" onClick={() => onClearReward(index)}>
+                  <Undo2 className="size-4" />
+                  Undo
+                </Button>
+              </div>
+            )}
+
+            {matchingRewards.length > 0 && (
+              <div className="mt-3 flex flex-col gap-2">
+                <p className="text-xs font-medium text-muted-foreground">Use points</p>
+                {matchingRewards.map((reward) => {
+                  const blockReason =
+                    loyaltyBlockReason ??
+                    (line && line.quantity !== 1
+                      ? "Set the quantity to 1 to use points."
+                      : loyaltyPoints < reward.points
+                        ? `Needs ${reward.points - loyaltyPoints} more points.`
+                        : null);
+                  return (
+                    <div key={reward.id} className="flex flex-col gap-1">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={blockReason !== null}
+                        className="h-11 justify-between"
+                        onClick={() => onUseReward(index, reward)}
+                      >
+                        <span className="truncate">{reward.name}</span>
+                        <span className="text-xs text-muted-foreground">{reward.points} pts</span>
+                      </Button>
+                      {blockReason && <p className="text-xs text-muted-foreground">{blockReason}</p>}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
             {usablePasses.length > 0 && (
               <div className="mt-3 flex flex-col gap-2">
                 <p className="text-xs font-medium text-muted-foreground">Use Offer</p>
@@ -198,7 +267,9 @@ export function BillItemsList({
                   const blockReason =
                     line && line.quantity !== 1
                       ? "Set the quantity to 1 to use an offer."
-                      : getRedemptionBlockReason(entitlement, field.itemId, todayIso);
+                      : rewardUsed && entitlement.source === "referral"
+                        ? "A referral reward can't be used on the same bill as loyalty points."
+                        : getRedemptionBlockReason(entitlement, field.itemId, todayIso);
                   return (
                     <div key={entitlement.id} className="flex flex-col gap-1">
                       <Button

@@ -1,8 +1,8 @@
-import { doc, getDoc, onSnapshot, setDoc } from "firebase/firestore";
+import { doc, getDoc, onSnapshot, setDoc, updateDoc } from "firebase/firestore";
 
 import { db } from "@/lib/firebase/config";
 import type { RolePermissions } from "@/lib/permissions";
-import type { BusinessProfile } from "@/types/business";
+import type { BusinessProfile, LoyaltySettings } from "@/types/business";
 import type { BusinessProfileInput } from "@/validation/business";
 
 export function subscribeBusinessProfile(
@@ -71,4 +71,9 @@ export async function saveReferralRewards(businessId: string, offerIds: string[]
     { referralRewardOfferIds: offerIds, referralRewardOfferId: null },
     { merge: true },
   );
+}
+
+/** Replaces the loyalty settings as a whole (updateDoc, so removed reward levels are really gone). */
+export async function saveLoyaltySettings(businessId: string, loyalty: LoyaltySettings): Promise<void> {
+  await updateDoc(doc(db, "businesses", businessId), { loyalty });
 }

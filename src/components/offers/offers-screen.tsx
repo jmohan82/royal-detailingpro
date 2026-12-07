@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { LoyaltySettingsCard } from "@/components/offers/loyalty-settings-card";
 import { OfferForm } from "@/components/offers/offer-form";
 import { OfferList } from "@/components/offers/offer-list";
 import { ReferralRewardCard } from "@/components/offers/referral-reward-card";
@@ -26,6 +27,7 @@ export function OffersScreen() {
       )}
       <OfferList offers={offers} loading={loading} onEdit={setEditingOffer} />
       <ReferralRewardCard offers={offers} />
+      <LoyaltySettingsCard items={items} />
     </div>
   );
 }
