@@ -3,6 +3,7 @@ import { collection, doc, increment, runTransaction } from "firebase/firestore";
 import { calculateTotals, round2 } from "@/lib/billing-math";
 import { db } from "@/lib/firebase/config";
 import { normalizeMobile, normalizePlate } from "@/lib/normalize";
+import { availablePoints, loyaltySettings, pointsEarned, pointsExpiryMs } from "@/lib/loyalty";
 import { pickReferralReward, referralRewardOfferIds, referralRewardPercent } from "@/lib/referrals";
 import {
   applyRedemption,
@@ -28,6 +29,8 @@ interface SaveBillResult {
   invoiceNumber: string;
   /** Set when the bill recorded a referral: who referred the customer, and the pass they earned. */
   referral: { referrerName: string; referrerMobile: string; rewardOfferName: string | null } | null;
+  /** Set when loyalty points are on: points earned and used on this bill, and the new balance. */
+  loyalty: { earned: number; redeemed: number; balance: number; expiresAtMs: number } | null;
 }
 
 function assertUnique(values: (string | undefined)[], message: string) {
@@ -53,6 +56,14 @@ function serializeLine(
       ? {
           redeemedEntitlementId: line.redeemedEntitlementId,
           ...(redeemedOfferName ? { offerName: redeemedOfferName } : {}),
+          ...(line.listPrice !== undefined ? { listPrice: line.listPrice } : {}),
+        }
+      : {}),
+    ...(line.loyaltyRewardId
+      ? {
+          loyaltyRewardId: line.loyaltyRewardId,
+          loyaltyPoints: line.loyaltyPoints ?? 0,
+          ...(line.offerName ? { offerName: line.offerName } : {}),
           ...(line.listPrice !== undefined ? { listPrice: line.listPrice } : {}),
         }
       : {}),
@@ -86,6 +97,9 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
     redeemLines.map((line) => line.redeemedEntitlementId),
     "An offer can only be used once per bill.",
   );
+  const loyaltyLines = input.items.filter((line) => line.loyaltyRewardId);
+  if (loyaltyLines.length > 1) throw new Error("Only one loyalty reward can be used per bill.");
+  const loyaltyLine = loyaltyLines[0] ?? null;
 
   const customerRef = doc(db, "customers", customerId);
   const vehicleRef = doc(db, "vehicles", vehicleId);
@@ -97,7 +111,7 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
   const redeemRefs = redeemLines.map((line) => doc(db, "offerEntitlements", line.redeemedEntitlementId as string));
   const referrerRef = referrerId ? doc(db, "customers", referrerId) : null;
   const referralRef = doc(db, "referrals", customerId);
-  const usesOffers = offerLines.length + redeemLines.length > 0 || !!referrerId;
+  const loyaltyRef = doc(db, "loyaltyTransactions", invoiceRef.id);
 
   const totals = calculateTotals(
     input.items,
@@ -108,16 +122,18 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
   );
 
   let referralResult: SaveBillResult["referral"] = null;
+  let loyaltyResult: SaveBillResult["loyalty"] = null;
 
   const invoiceNumber = await runTransaction(db, async (transaction) => {
     referralResult = null; // a retried transaction starts over
+    loyaltyResult = null;
     // Firestore requires every read to happen before the first write.
     const [customerSnap, vehicleSnap, counterSnap] = await Promise.all([
       transaction.get(customerRef),
       transaction.get(vehicleRef),
       transaction.get(counterRef),
     ]);
-    const businessSnap = usesOffers ? await transaction.get(businessRef) : null;
+    const businessSnap = await transaction.get(businessRef);
     const offerSnaps = await Promise.all(offerRefs.map((ref) => transaction.get(ref)));
     const redeemSnaps = await Promise.all(redeemRefs.map((ref) => transaction.get(ref)));
     // Referral reads: the referrer, any earlier referral of this customer, and the reward offers.
@@ -174,6 +190,7 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
     });
 
     const redeemedOfferNames = new Map<string, string>();
+    let usesReferralReward = false;
     redeemLines.forEach((line, index) => {
       const entitlementSnap = redeemSnaps[index];
       if (!entitlementSnap.exists()) throw new Error(`The offer used for "${line.name}" no longer exists.`);
@@ -189,6 +206,8 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
       if (round2(line.price) !== offerVisitPrice(line.listPrice ?? 0, entitlement.discountPercent)) {
         throw new Error(`The price for "${line.name}" doesn't match ${entitlement.offerName} — undo the offer and apply it again.`);
       }
+
+      if (entitlement.source === "referral") usesReferralReward = true;
 
       const ledgerId = `${entitlement.id}_${invoiceRef.id}`;
       redeemedOfferNames.set(entitlement.id, entitlement.offerName);
@@ -292,6 +311,77 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
       referralResult = { referrerName, referrerMobile, rewardOfferName };
     }
 
+    // Loyalty points: earn 1 point per ₹N actually paid, and/or spend points on one free service.
+    // The balance lives on the customer doc; every change is backed by a loyaltyTransactions doc
+    // for this invoice, which the security rules check against the business's loyalty settings.
+    const loyalty = loyaltySettings(businessSnap.data());
+    let loyaltyFields: Record<string, number | string> = {};
+    let invoiceLoyaltyFields: Record<string, number> = {};
+    if (loyaltyLine && !loyalty.enabled) throw new Error("Loyalty points are switched off.");
+    if (loyalty.enabled) {
+      const customerData = customerSnap.data() as
+        | { loyaltyPoints?: number; loyaltyExpiresAtMs?: number }
+        | undefined;
+      const pointsBefore = availablePoints(customerData, now);
+      const storedExpiry = customerData?.loyaltyExpiresAtMs ?? 0;
+      const earned = pointsEarned(input.items, totals.grandTotal, loyalty.rupeesPerPoint);
+
+      let redeemed = 0;
+      let reward = null;
+      if (loyaltyLine) {
+        reward = loyalty.rewards[loyaltyLine.loyaltyRewardId as string];
+        if (!reward) throw new Error(`The loyalty reward on "${loyaltyLine.name}" no longer exists.`);
+        if (!reward.itemIds.includes(loyaltyLine.itemId)) {
+          throw new Error(`"${reward.name}" doesn't cover ${loyaltyLine.name}.`);
+        }
+        if (loyaltyLine.loyaltyPoints !== reward.points) {
+          throw new Error(`"${reward.name}" now costs ${reward.points} points — undo it and apply it again.`);
+        }
+        if (usesReferralReward) {
+          throw new Error("Loyalty points can't be used on the same bill as a referral reward.");
+        }
+        if (pointsBefore < reward.points) {
+          throw new Error(`Not enough points: ${pointsBefore} available, "${reward.name}" needs ${reward.points}.`);
+        }
+        redeemed = reward.points;
+      }
+
+      if (earned > 0 || redeemed > 0) {
+        const balanceAfter = pointsBefore - redeemed + earned;
+        const expiresAtMs = earned > 0 ? pointsExpiryMs(today, loyalty.expiryMonths, timeZone) : storedExpiry;
+        transaction.set(loyaltyRef, {
+          businessId,
+          customerId,
+          invoiceId: invoiceRef.id,
+          invoiceNumber: number,
+          billingDate: input.billingDate,
+          pointsBefore,
+          earned,
+          redeemed,
+          rewardId: reward?.id ?? null,
+          rewardName: reward?.name ?? null,
+          rewardItemId: loyaltyLine?.itemId ?? null,
+          balanceAfter,
+          expiresAtMs,
+          createdAt: now,
+          createdBy,
+        });
+        loyaltyFields = {
+          loyaltyPoints: balanceAfter,
+          loyaltyExpiresAtMs: expiresAtMs,
+          loyaltyLastInvoiceId: invoiceRef.id,
+        };
+        invoiceLoyaltyFields = {
+          loyaltyPointsEarned: earned,
+          loyaltyPointsRedeemed: redeemed,
+          loyaltyBalanceAfter: balanceAfter,
+        };
+        loyaltyResult = { earned, redeemed, balance: balanceAfter, expiresAtMs };
+      } else {
+        loyaltyResult = { earned: 0, redeemed: 0, balance: pointsBefore, expiresAtMs: storedExpiry };
+      }
+    }
+
     transaction.set(
       customerRef,
       {
@@ -301,6 +391,7 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
         updatedAt: now,
         ...(customerSnap.exists() ? {} : { createdAt: now }),
         ...(referredBy ? { referredByCustomerId: referredBy } : {}),
+        ...loyaltyFields,
       },
       { merge: true },
     );
@@ -351,6 +442,7 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
           line.redeemedEntitlementId ? redeemedOfferNames.get(line.redeemedEntitlementId) : undefined,
         ),
       ),
+      ...invoiceLoyaltyFields,
       subtotal: totals.subtotal,
       taxType: input.taxType,
       taxValue: input.taxValue,
@@ -366,5 +458,5 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
     return number;
   });
 
-  return { invoiceId: invoiceRef.id, invoiceNumber, referral: referralResult };
+  return { invoiceId: invoiceRef.id, invoiceNumber, referral: referralResult, loyalty: loyaltyResult };
 }

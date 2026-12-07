@@ -17,6 +17,8 @@ export const billLineItemSchema = z
     redeemedEntitlementId: z.string().optional(),
     offerName: z.string().optional(),
     listPrice: z.number().optional(),
+    loyaltyRewardId: z.string().optional(),
+    loyaltyPoints: z.number().int().positive().optional(),
   })
   .superRefine((line, context) => {
     if (line.type === "offer") {
@@ -39,6 +41,20 @@ export const billLineItemSchema = z
       }
       if (line.price > (line.listPrice ?? 0)) {
         context.addIssue({ code: "custom", path: ["price"], message: "An offer visit can't cost more than the service" });
+      }
+    }
+    if (line.loyaltyRewardId) {
+      if (line.type !== "service") {
+        context.addIssue({ code: "custom", path: ["type"], message: "Points can only be used on a service" });
+      }
+      if (line.redeemedEntitlementId) {
+        context.addIssue({ code: "custom", path: ["loyaltyRewardId"], message: "Use either an offer or points, not both" });
+      }
+      if (line.quantity !== 1) {
+        context.addIssue({ code: "custom", path: ["quantity"], message: "A reward covers one service" });
+      }
+      if (line.price !== 0 || !line.loyaltyPoints) {
+        context.addIssue({ code: "custom", path: ["price"], message: "A reward service is free" });
       }
     }
   });

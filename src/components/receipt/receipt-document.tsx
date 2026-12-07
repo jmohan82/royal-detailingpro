@@ -57,6 +57,11 @@ export function ReceiptDocument({ invoice, profile }: ReceiptDocumentProps) {
                     Offer visit{item.offerName ? `: ${item.offerName}` : ""}
                   </span>
                 )}
+                {item.loyaltyRewardId && (
+                  <span className="block text-[8px]">
+                    Loyalty reward: {item.loyaltyPoints} points
+                  </span>
+                )}
               </td>
               <td className="py-0.5 text-right">{item.quantity}</td>
               <td className="py-0.5 text-right">{item.price.toFixed(2)}</td>
@@ -80,6 +85,13 @@ export function ReceiptDocument({ invoice, profile }: ReceiptDocumentProps) {
           <span>Payment</span>
           <span>{invoice.paymentMode}</span>
         </div>
+        {invoice.loyaltyBalanceAfter !== undefined && (
+          <>
+            {!!invoice.loyaltyPointsEarned && <Row label="Points earned" value={`+${invoice.loyaltyPointsEarned}`} />}
+            {!!invoice.loyaltyPointsRedeemed && <Row label="Points used" value={`-${invoice.loyaltyPointsRedeemed}`} />}
+            <Row label="Points balance" value={String(invoice.loyaltyBalanceAfter)} />
+          </>
+        )}
       </div>
 
       <div className="my-2 border-t border-dashed border-black" />

@@ -22,6 +22,10 @@ export interface BillLineItem {
   redeemedEntitlementId?: string;
   offerName?: string;
   listPrice?: number;
+  /** Loyalty reward: the reward level used for this line and the points it cost. The line is
+   * billed at 0; offerName holds the reward's name and listPrice the normal price. */
+  loyaltyRewardId?: string;
+  loyaltyPoints?: number;
 }
 
 export interface Invoice {
@@ -44,6 +48,10 @@ export interface Invoice {
   discountValue: number;
   discountAmount: number;
   grandTotal: number;
+  /** Loyalty points earned and used on this bill, and the balance after it (unset = none). */
+  loyaltyPointsEarned?: number;
+  loyaltyPointsRedeemed?: number;
+  loyaltyBalanceAfter?: number;
   createdAt: number;
   createdBy: string;
 }
