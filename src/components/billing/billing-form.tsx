@@ -21,7 +21,9 @@ import { useEntitlements } from "@/hooks/use-entitlements";
 import { useItems } from "@/hooks/use-items";
 import { useOffers } from "@/hooks/use-offers";
 import { calculateTotals } from "@/lib/billing-math";
-import { normalizeMobile } from "@/lib/normalize";
+import { normalizeMobile, normalizePlate } from "@/lib/normalize";
+import { offerVisitPrice } from "@/lib/offers";
+import { pickReferralReward, referralRewardOfferIds, referralRewardPercent } from "@/lib/referrals";
 import { DEFAULT_TIMEZONE, isoDateInTimezone } from "@/lib/timezone";
 import { cn } from "@/lib/utils";
 import { buildBillMessage, buildWhatsAppLink } from "@/lib/whatsapp";
@@ -76,6 +78,7 @@ export function BillingForm() {
   const discountType = watch("discountType");
   const discountValue = watch("discountValue");
   const customerMobile = watch("customerMobile");
+  const vehiclePlate = watch("vehiclePlate");
   const referrerMobile = watch("referrerMobile") ?? "";
 
   const totals = useMemo(
@@ -93,9 +96,17 @@ export function BillingForm() {
     isExistingCustomer,
   );
 
-  // Refer a friend: only offered on a new customer's first bill, and only when a reward is set.
-  const referralRewardOffer = offers.find((offer) => offer.id === profile?.referralRewardOfferId);
-  const showReferral = !!referralRewardOffer && !!customerId && !directory.loading && !isExistingCustomer;
+  // Refer a friend: only offered on a genuinely new customer's first bill (new mobile number AND a
+  // car never billed before), and only when a reward is set. The transaction and rules re-check both.
+  const rewardOfferIds = referralRewardOfferIds(profile);
+  const referralRewardOffers = offers.filter((offer) => rewardOfferIds.includes(offer.id));
+  const referralsOn = referralRewardOffers.length > 0;
+  const referralReward = pickReferralReward(referralRewardOffers, watchedItems);
+  const rewardPercent = referralRewardPercent(profile);
+  const vehicleId = vehiclePlate ? normalizePlate(vehiclePlate) : null;
+  const isReturningVehicle = !!vehicleId && directory.vehicles.some((vehicle) => vehicle.id === vehicleId);
+  const isNewCustomer = !!customerId && !directory.loading && !isExistingCustomer;
+  const showReferral = referralsOn && isNewCustomer && !isReturningVehicle;
   const referrerId = /^\d{7,15}$/.test(referrerMobile) ? normalizeMobile(referrerMobile) : null;
   const referrer = referrerId ? directory.customers.find((customer) => customer.id === referrerId) : undefined;
 
@@ -156,7 +167,7 @@ export function BillingForm() {
     setValue(`items.${index}.offerName`, entitlement.offerName);
     setValue(`items.${index}.redeemedEntitlementId`, entitlement.id);
     setValue(`items.${index}.quantity`, 1);
-    setValue(`items.${index}.price`, 0);
+    setValue(`items.${index}.price`, offerVisitPrice(watchedItems[index].price, entitlement.discountPercent));
   }
 
   function handleClearOffer(index: number) {
@@ -303,6 +314,12 @@ export function BillingForm() {
             )}
           />
 
+          {referralsOn && isNewCustomer && isReturningVehicle && (
+            <p className="text-xs text-muted-foreground">
+              This car has been here before, so this bill can&apos;t count as a referral.
+            </p>
+          )}
+
           {showReferral && (
             <Controller
               name="referrerMobile"
@@ -319,9 +336,15 @@ export function BillingForm() {
                     placeholder="Mobile number of the customer who referred them"
                     aria-invalid={fieldState.invalid}
                   />
-                  {referrer && referrerId !== customerId && (
+                  {referrer && referrerId !== customerId && referralReward && (
                     <p className="text-xs text-success">
-                      {referrer.name} will get &ldquo;{referralRewardOffer.name}&rdquo; free.
+                      {referrer.name} will get &ldquo;{referralReward.offer.name}&rdquo;
+                      {rewardPercent < 100 ? ` at ${rewardPercent}% off.` : " free."}
+                    </p>
+                  )}
+                  {referrer && referrerId !== customerId && !referralReward && (
+                    <p className="text-xs text-muted-foreground">
+                      Add the wash they&apos;re paying for. {referrer.name} gets the matching wash reward.
                     </p>
                   )}
                   {referrerId && referrerId === customerId && (

@@ -181,7 +181,7 @@ export function BillItemsList({
                     {redeemedEntitlement &&
                       remainingVisits(redeemedEntitlement) !== null &&
                       ` · ${(remainingVisits(redeemedEntitlement) ?? 0) - 1} left after this visit`}
-                    {line.listPrice !== undefined && ` · saves ₹${line.listPrice.toFixed(2)}`}
+                    {line.listPrice !== undefined && ` · saves ₹${(line.listPrice - line.price).toFixed(2)}`}
                   </p>
                 </div>
                 <Button type="button" variant="ghost" size="sm" onClick={() => onClearOffer(index)}>

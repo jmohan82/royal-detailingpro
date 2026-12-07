@@ -133,6 +133,18 @@ service cloud.firestore {
       return /databases/$(database)/documents/customers/$(customerId);
     }
 
+    function businessPath(businessId) {
+      return /databases/$(database)/documents/businesses/$(businessId);
+    }
+
+    function offerPath(offerId) {
+      return /databases/$(database)/documents/offers/$(offerId);
+    }
+
+    function vehiclePath(vehicleId) {
+      return /databases/$(database)/documents/vehicles/$(vehicleId);
+    }
+
     function referralPath(referralId) {
       return /databases/$(database)/documents/referrals/$(referralId);
     }
@@ -154,20 +166,40 @@ service cloud.firestore {
 
       // Bought on a bill: must be created in the same commit as the purchase invoice, starting unused.
       allow create: if isNewUnusedPass()
+        && !('discountPercent' in request.resource.data)
         && getAfter(invoicePath(request.resource.data.purchaseInvoiceId)).data.customerId
           == request.resource.data.customerId;
 
       // Referral reward: free, for the referrer, created in the same commit as the referral doc that
-      // names this pass and the referred customer's first bill.
+      // names this pass and the referred customer's first bill. It must be one of the business's
+      // reward offers, with that offer's services, and cover the service the friend paid for (a car
+      // wash earns a car wash reward, a bike wash a bike wash reward). Its value is the business's
+      // referral reward percent: no discountPercent (a free wash) when that is 100, else e.g. 50.
       allow create: if isNewUnusedPass()
         && request.resource.data.source == 'referral'
         && request.resource.data.purchasePrice == 0
+        && isReferralRewardOffer(request.resource.data.offerId)
+        && isReferralRewardValue(request.resource.data.get('discountPercent', 100))
+        && request.resource.data.eligibleItemIds
+          == get(offerPath(request.resource.data.offerId)).data.eligibleItemIds
+        && getAfter(referralPath(request.resource.data.referralId)).data.rewardForItemId
+          in request.resource.data.eligibleItemIds
         && existsAfter(referralPath(request.resource.data.referralId))
         && getAfter(referralPath(request.resource.data.referralId)).data.rewardEntitlementId == entitlementId
         && getAfter(referralPath(request.resource.data.referralId)).data.referrerCustomerId
           == request.resource.data.customerId
         && getAfter(referralPath(request.resource.data.referralId)).data.invoiceId
           == request.resource.data.purchaseInvoiceId;
+
+      function isReferralRewardOffer(offerId) {
+        let business = get(businessPath(userProfile().businessId)).data;
+        return offerId in business.get('referralRewardOfferIds', [])
+          || offerId == business.get('referralRewardOfferId', null);
+      }
+
+      function isReferralRewardValue(percent) {
+        return percent == get(businessPath(userProfile().businessId)).data.get('referralRewardPercent', 100);
+      }
 
       function isNewUnusedPass() {
         return isActiveUser()
@@ -289,8 +321,9 @@ service cloud.firestore {
     }
 
     // Referrals: id is the referred customer's id, so each customer can be referred only once. Only
-    // created on that customer's first bill (the customer doc didn't exist before this commit), by an
-    // existing customer of this business. Never edited or deleted.
+    // created on a genuinely new customer's first bill: neither the customer doc nor the vehicle doc
+    // existed before this commit (a returning car under a new mobile number doesn't count). The
+    // referrer must be an existing customer of this business. Never edited or deleted.
     match /referrals/{referredId} {
       // resource is null when this customer has never been referred — the billing transaction checks.
       allow read: if isActiveUser() && (resource == null || resource.data.businessId == userProfile().businessId);
@@ -302,10 +335,16 @@ service cloud.firestore {
         && request.resource.data.referrerCustomerId != referredId
         && !exists(customerPath(referredId))
         && existsAfter(customerPath(referredId))
+        && !exists(vehiclePath(request.resource.data.referredVehicleId))
+        && existsAfter(vehiclePath(request.resource.data.referredVehicleId))
         && get(customerPath(request.resource.data.referrerCustomerId)).data.businessId
           == userProfile().businessId
         && existsAfter(invoicePath(request.resource.data.invoiceId))
         && getAfter(invoicePath(request.resource.data.invoiceId)).data.customerId == referredId
+        && getAfter(invoicePath(request.resource.data.invoiceId)).data.vehicleId
+          == request.resource.data.referredVehicleId
+        && (request.resource.data.rewardEntitlementId == null)
+          == (request.resource.data.get('rewardForItemId', null) == null)
         && (request.resource.data.rewardEntitlementId == null
           || getAfter(offerEntitlementPath(request.resource.data.rewardEntitlementId)).data.customerId
             == request.resource.data.referrerCustomerId);

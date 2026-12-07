@@ -37,8 +37,8 @@ export const billLineItemSchema = z
       if (line.quantity !== 1) {
         context.addIssue({ code: "custom", path: ["quantity"], message: "An offer visit covers one service" });
       }
-      if (line.price !== 0) {
-        context.addIssue({ code: "custom", path: ["price"], message: "An offer visit is billed at 0" });
+      if (line.price > (line.listPrice ?? 0)) {
+        context.addIssue({ code: "custom", path: ["price"], message: "An offer visit can't cost more than the service" });
       }
     }
   });
