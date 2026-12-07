@@ -1,6 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { Controller, useFieldArray, useForm } from "react-hook-form";
@@ -62,7 +63,7 @@ export function BillingForm() {
   const { items, error: itemsError } = useItems(user?.businessId);
   const { profile } = useBusinessProfile(user?.businessId);
   const directory = useCustomerDirectory(user?.businessId);
-  const { offers } = useOffers(user?.businessId);
+  const { offers, loading: offersLoading } = useOffers(user?.businessId);
   const [submitting, setSubmitting] = useState(false);
   // Admins see the bottom tab bar, so the fixed submit bar needs to sit above it.
   const hasBottomNav = user?.role === "admin";
@@ -383,6 +384,18 @@ export function BillingForm() {
               </Field>
             )}
           />
+
+          {/* Never hide "Referred by" silently for a new customer: say why it isn't offered. */}
+          {!referralsOn && isNewCustomer && !offersLoading && !!profile && (
+            <p className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">
+              Referrals are turned off, so &ldquo;Referred by&rdquo; isn&apos;t shown. To reward
+              referrers, tick the reward offers under Refer a Friend in{" "}
+              <Link href="/settings/offers" className="underline">
+                Settings → Offers
+              </Link>
+              .
+            </p>
+          )}
 
           {referralsOn && isNewCustomer && isReturningVehicle && (
             <p className="text-xs text-muted-foreground">
