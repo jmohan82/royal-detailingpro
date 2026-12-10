@@ -4,6 +4,7 @@ import "./globals.css";
 
 import { AuthProvider } from "@/components/providers/auth-provider";
 import { Toaster } from "@/components/ui/sonner";
+import { APP_NAME } from "@/lib/brand";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -16,8 +17,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Royal DetailingPro",
-  description: "Billing, expenses, ledger and reporting for Royal Detailing.",
+  title: APP_NAME,
+  description: "Billing, expenses, ledger and reporting for car detailing studios.",
 };
 
 export const viewport: Viewport = {

@@ -1,5 +1,6 @@
 import type { BusinessProfile } from "@/types/business";
 import type { Invoice } from "@/types/billing";
+import { APP_NAME } from "@/lib/brand";
 
 interface ReceiptDocumentProps {
   invoice: Invoice;
@@ -18,7 +19,7 @@ export function ReceiptDocument({ invoice, profile }: ReceiptDocumentProps) {
       style={{ fontFamily: "var(--font-geist-mono, monospace)" }}
     >
       <div className="text-center">
-        <p className="text-[11px] font-bold uppercase">{profile?.name || "Royal DetailingPro"}</p>
+        <p className="text-[11px] font-bold uppercase">{profile?.name || APP_NAME}</p>
         {profile?.address && (
           <p className="whitespace-pre-line text-[9px] leading-tight">{profile.address}</p>
         )}

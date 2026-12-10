@@ -97,7 +97,7 @@ export function BusinessProfileForm() {
                     {...field}
                     id="store-name"
                     className="h-12 text-base"
-                    placeholder="e.g. Royal DetailingPro"
+                    placeholder="e.g. Royal Wheels Detailing"
                     aria-invalid={fieldState.invalid}
                   />
                   {fieldState.invalid && <FieldError errors={[fieldState.error]} />}

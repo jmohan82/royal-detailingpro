@@ -6,11 +6,12 @@ import { Button } from "@/components/ui/button";
 import { useBusinessProfile } from "@/hooks/use-business-profile";
 import { logout } from "@/services/auth-service";
 import { useAuthStore } from "@/store/auth-store";
+import { APP_NAME } from "@/lib/brand";
 
 export function AppHeader({ title }: { title: string }) {
   const user = useAuthStore((state) => state.user);
   const { profile } = useBusinessProfile(user?.businessId);
-  const businessName = profile?.name || "Royal DetailingPro";
+  const businessName = profile?.name || APP_NAME;
 
   return (
     <header className="sticky top-0 z-10 flex items-center justify-between border-b bg-background px-4 py-3">

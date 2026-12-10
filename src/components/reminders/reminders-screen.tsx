@@ -16,6 +16,7 @@ import { computeDueReminders, type DueReminder } from "@/lib/reminders";
 import { buildReminderMessage, buildWhatsAppLink } from "@/lib/whatsapp";
 import { logReminderSent } from "@/services/reminder-service";
 import { useAuthStore } from "@/store/auth-store";
+import { APP_NAME } from "@/lib/brand";
 
 function reminderKey(reminder: DueReminder): string {
   return `${reminder.customerMobile}::${reminder.itemId}`;
@@ -43,7 +44,7 @@ export function RemindersScreen() {
     try {
       const message = buildReminderMessage({
         customerName: reminder.customerName,
-        businessName: profile?.name || "Royal DetailingPro",
+        businessName: profile?.name || APP_NAME,
         itemName: reminder.itemName,
         businessPhone: profile?.phone,
       });

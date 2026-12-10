@@ -7,6 +7,7 @@ import { useEffect } from "react";
 import { LoginForm } from "@/components/auth/login-form";
 import { Card, CardContent } from "@/components/ui/card";
 import { useAuthStore } from "@/store/auth-store";
+import { APP_NAME } from "@/lib/brand";
 
 export default function LoginPage() {
   const status = useAuthStore((state) => state.status);
@@ -29,7 +30,7 @@ export default function LoginPage() {
           <Sparkles className="size-7" />
         </div>
         <div className="text-center">
-          <h1 className="text-2xl font-bold tracking-tight">Royal DetailingPro</h1>
+          <h1 className="text-2xl font-bold tracking-tight">{APP_NAME}</h1>
           <p className="text-sm text-muted-foreground">Billing &amp; operations for your detailing shop</p>
         </div>
       </div>

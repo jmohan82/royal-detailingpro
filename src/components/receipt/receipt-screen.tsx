@@ -14,6 +14,7 @@ import { getInvoiceById } from "@/services/invoice-service";
 import { useAuthStore } from "@/store/auth-store";
 import type { BusinessProfile } from "@/types/business";
 import type { Invoice } from "@/types/billing";
+import { APP_NAME } from "@/lib/brand";
 
 export function ReceiptScreen({ invoiceId }: { invoiceId: string }) {
   const router = useRouter();
@@ -59,7 +60,7 @@ export function ReceiptScreen({ invoiceId }: { invoiceId: string }) {
     if (!invoice) return;
     const message = buildThankYouMessage({
       customerName: invoice.customerName,
-      businessName: profile?.name || "Royal DetailingPro",
+      businessName: profile?.name || APP_NAME,
       itemNames: invoice.items.map((item) => item.name),
     });
     const whatsappLink = buildWhatsAppLink(invoice.customerMobile, message);

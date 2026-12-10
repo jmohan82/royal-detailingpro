@@ -35,6 +35,7 @@ import type { LoyaltyReward } from "@/types/business";
 import type { Item } from "@/types/item";
 import type { Offer, OfferEntitlement } from "@/types/offer";
 import { type BillingInput, billingSchema, paymentModes } from "@/validation/billing";
+import { APP_NAME } from "@/lib/brand";
 
 function todayIsoDate(): string {
   return new Date().toISOString().slice(0, 10);
@@ -266,7 +267,7 @@ export function BillingForm() {
 
       const message = buildBillMessage({
         customerName: values.customerName,
-        businessName: profile?.name || "Royal DetailingPro",
+        businessName: profile?.name || APP_NAME,
         invoiceNumber,
         billingDate: values.billingDate,
         items: values.items.map((line) =>
