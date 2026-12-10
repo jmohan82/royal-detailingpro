@@ -81,6 +81,21 @@ class Writer {
 const summary = {};
 const note = (key) => (summary[key] = (summary[key] ?? 0) + 1);
 
+// Order-insensitive deep equality for Firestore data (plain values, arrays, maps, Timestamps).
+function sameData(a, b) {
+  const normalize = (value) => {
+    if (value && typeof value.toMillis === "function") return { __ts: value.toMillis() };
+    if (Array.isArray(value)) return value.map(normalize);
+    if (value && typeof value === "object") {
+      return Object.fromEntries(Object.keys(value).sort().map((key) => [key, normalize(value[key])]));
+    }
+    return value;
+  };
+  return JSON.stringify(normalize(a)) === JSON.stringify(normalize(b));
+}
+
+const conflicts = [];
+
 // 1. Copy renamed docs to their new ids (with their references re-pointed).
 const toDelete = [];
 const copies = new Writer();
@@ -90,10 +105,15 @@ for (const collection of RENAMED) {
     if (docSnap.id.startsWith(PREFIX)) continue;
     const newRef = db.collection(collection).doc(PREFIX + docSnap.id);
     const existing = await newRef.get();
+    const data = { ...docSnap.data(), ...remap(collection, docSnap.data()) };
     if (existing.exists) {
-      console.warn(`! ${collection}/${newRef.id} already exists; keeping it and deleting ${docSnap.id}`);
+      // Left by an earlier run that stopped part-way. Only drop the old doc if nothing changed on it
+      // since; otherwise keep both and let a person reconcile them.
+      if (!sameData(existing.data(), data)) {
+        conflicts.push(`${collection}/${docSnap.id} differs from ${collection}/${newRef.id}`);
+        continue;
+      }
     } else {
-      const data = { ...docSnap.data(), ...remap(collection, docSnap.data()) };
       await copies.add((batch) => batch.set(newRef, data));
       note(`${collection}: copied`);
     }
@@ -116,6 +136,13 @@ for (const collection of Object.keys(REFERENCE_FIELDS)) {
   }
 }
 await updates.flush();
+
+if (conflicts.length) {
+  console.error("Stopped before deleting anything: these old docs changed after an earlier run copied them.");
+  for (const line of conflicts) console.error(`  ${line}`);
+  console.error("Merge each pair by hand (keep the newer values in the new id), delete the old doc, then re-run.");
+  process.exit(1);
+}
 
 // 3. Delete the old docs, only after the copies and references are in place.
 const deletes = new Writer();
