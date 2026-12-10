@@ -31,16 +31,17 @@ export function useSubscription(businessId: string | undefined) {
 
   // live/hasModule depend on the clock: re-render when the trial ends, so a screen left open
   // doesn't keep showing paid features past the deadline (the rules refuse them by then anyway).
-  const [, setTick] = useState(0);
+  const [tick, setTick] = useState(0);
   const trialEndsAt = subscription?.status === "trial" ? subscription.trialEndsAt : undefined;
   useEffect(() => {
     if (!trialEndsAt) return;
     const delay = trialEndsAt - Date.now();
-    // setTimeout overflows past ~24.8 days; a re-render before then re-arms the timer.
-    if (delay <= 0 || delay > 2_000_000_000) return;
-    const timer = setTimeout(() => setTick((tick) => tick + 1), delay + 1000);
+    if (delay <= 0) return;
+    // setTimeout overflows past ~24.8 days, so wake up at most that far ahead; each wake-up bumps
+    // `tick`, which re-runs this effect and re-arms the timer until the deadline passes.
+    const timer = setTimeout(() => setTick((value) => value + 1), Math.min(delay + 1000, 2_000_000_000));
     return () => clearTimeout(timer);
-  }, [trialEndsAt]);
+  }, [trialEndsAt, tick]);
 
   const now = Date.now();
   return {
