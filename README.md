@@ -17,14 +17,13 @@ The base plan (billing, customers, services, dashboard, expenses, settings) is a
 ## Setup
 
 1. Create a Firebase project for DetailDesk. Enable **Authentication → Email/Password** and **Firestore** (region `asia-south1`).
-2. Add a Web app in the project and copy its config into `.env.local` (see `.env.example`).
-3. Put the project id in `.firebaserc`.
-4. Install and run:
+2. The project is `detailingdeskpro`: its web config is in `.env.production` (used by `npm run build`) and its id in `.firebaserc`. For `npm run dev`, copy `.env.production` to `.env.local`.
+3. Install and run:
    ```bash
    npm install
    npm run dev
    ```
-5. Deploy rules and the app:
+4. Deploy rules and the app:
    ```bash
    npm run build
    npx firebase deploy
