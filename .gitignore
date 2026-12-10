@@ -41,3 +41,6 @@ yarn-error.log*
 next-env.d.ts
 _to_delete/
 .firebase/
+
+# Firebase emulator logs
+*-debug.log

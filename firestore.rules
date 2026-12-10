@@ -47,21 +47,33 @@ service cloud.firestore {
     match /users/{userId} {
       allow read: if isSignedIn() && request.auth.uid == userId;
       allow read: if isAdmin() && resource.data.businessId == userProfile().businessId;
-      allow create, update: if isAdmin() && request.resource.data.businessId == userProfile().businessId;
+      allow create, update: if keepsBusiness() && isAdmin() && request.resource.data.businessId == userProfile().businessId;
       allow delete: if false;
     }
 
+    // Customer and vehicle ids start with the business id ("<businessId>_<mobile or plate>"), so two
+    // businesses serving the same customer each get their own doc and can't claim each other's.
+    // On update, the doc must already belong to the caller's business (resource is null on create), so
+    // one business can't move another's record into its own by rewriting businessId.
+    function keepsBusiness() {
+      return resource == null || resource.data.businessId == userProfile().businessId;
+    }
+
+    function isOwnDocId(docId) {
+      return docId.matches(userProfile().businessId + '_.+');
+    }
+
     match /items/{itemId} {
-      allow read: if isActiveUser();
-      allow create, update: if isActiveUser()
+      allow read: if isActiveUser() && resource.data.businessId == userProfile().businessId;
+      allow create, update: if keepsBusiness() && isActiveUser()
         && request.resource.data.businessId == userProfile().businessId
         && hasPageAccess('items');
       allow delete: if false;
     }
 
     match /expenses/{expenseId} {
-      allow read: if hasPageAccess('expenses');
-      allow create, update: if isActiveUser()
+      allow read: if hasPageAccess('expenses') && resource.data.businessId == userProfile().businessId;
+      allow create, update: if keepsBusiness() && isActiveUser()
         && request.resource.data.businessId == userProfile().businessId
         && hasPageAccess('expenses');
       allow delete: if false;
@@ -78,9 +90,12 @@ service cloud.firestore {
       // resource is null for a doc that doesn't exist yet. The billing transaction reads the
       // customer/vehicle first to decide create vs. merge, so a first-time customer must get through.
       allow read: if isActiveUser() && (resource == null || resource.data.businessId == userProfile().businessId);
-      allow create: if isActiveUser() && request.resource.data.businessId == userProfile().businessId
+      allow create: if isActiveUser() && isOwnDocId(customerId)
+        && request.resource.data.businessId == userProfile().businessId
         && (loyaltyUnchanged({}) || isLoyaltyChange({}));
-      allow update: if isActiveUser() && request.resource.data.businessId == userProfile().businessId
+      allow update: if isActiveUser() && isOwnDocId(customerId)
+        && resource.data.businessId == userProfile().businessId
+        && request.resource.data.businessId == userProfile().businessId
         && (loyaltyUnchanged(resource.data) || isLoyaltyChange(resource.data));
       allow delete: if false;
 
@@ -111,13 +126,17 @@ service cloud.firestore {
       // resource is null for a doc that doesn't exist yet. The billing transaction reads the
       // customer/vehicle first to decide create vs. merge, so a first-time customer must get through.
       allow read: if isActiveUser() && (resource == null || resource.data.businessId == userProfile().businessId);
-      allow create, update: if isActiveUser() && request.resource.data.businessId == userProfile().businessId;
+      allow create: if isActiveUser() && isOwnDocId(vehicleId)
+        && request.resource.data.businessId == userProfile().businessId;
+      allow update: if isActiveUser() && isOwnDocId(vehicleId)
+        && resource.data.businessId == userProfile().businessId
+        && request.resource.data.businessId == userProfile().businessId;
       allow delete: if false;
     }
 
     match /inventory/{inventoryId} {
       allow read: if isActiveUser() && resource.data.businessId == userProfile().businessId;
-      allow create, update: if isActiveUser() && request.resource.data.businessId == userProfile().businessId;
+      allow create, update: if keepsBusiness() && isActiveUser() && request.resource.data.businessId == userProfile().businessId;
       allow delete: if false;
     }
 
@@ -181,7 +200,7 @@ service cloud.firestore {
     // sold carry their own copy of the terms, so editing a template can't change them.
     match /offers/{offerId} {
       allow read: if isActiveUser() && resource.data.businessId == userProfile().businessId;
-      allow create, update: if isActiveUser()
+      allow create, update: if keepsBusiness() && isActiveUser()
         && request.resource.data.businessId == userProfile().businessId
         && hasPageAccess('settings');
       allow delete: if false;
