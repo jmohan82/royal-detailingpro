@@ -2,7 +2,7 @@ import { collection, doc, increment, runTransaction } from "firebase/firestore";
 
 import { calculateTotals, round2 } from "@/lib/billing-math";
 import { db } from "@/lib/firebase/config";
-import { normalizeMobile, normalizePlate } from "@/lib/normalize";
+import { customerDocId, vehicleDocId } from "@/lib/normalize";
 import { availablePoints, loyaltySettings, pointsEarned, pointsExpiryMs } from "@/lib/loyalty";
 import { pickReferralReward, referralRewardOfferIds, referralRewardPercent } from "@/lib/referrals";
 import {
@@ -78,13 +78,13 @@ function serializeLine(
  * transaction re-reads the updated counters and fails validation.
  */
 export async function saveBill({ businessId, createdBy, input }: SaveBillParams): Promise<SaveBillResult> {
-  const customerId = normalizeMobile(input.customerMobile);
-  const vehicleId = normalizePlate(input.vehiclePlate);
+  const customerId = customerDocId(businessId, input.customerMobile);
+  const vehicleId = vehicleDocId(businessId, input.vehiclePlate);
 
   if (!customerId) throw new Error("Enter a valid mobile number.");
   if (!vehicleId) throw new Error("Enter a valid vehicle license plate.");
 
-  const referrerId = input.referrerMobile?.trim() ? normalizeMobile(input.referrerMobile) : null;
+  const referrerId = input.referrerMobile?.trim() ? customerDocId(businessId, input.referrerMobile) || null : null;
   if (referrerId === customerId) throw new Error("A customer can't refer themselves.");
 
   const offerLines = input.items.filter((line) => line.type === "offer");

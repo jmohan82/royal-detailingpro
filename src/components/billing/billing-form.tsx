@@ -23,7 +23,7 @@ import { useItems } from "@/hooks/use-items";
 import { useOffers } from "@/hooks/use-offers";
 import { calculateTotals } from "@/lib/billing-math";
 import { availablePoints, loyaltySettings, pointsEarned, sortedRewards } from "@/lib/loyalty";
-import { normalizeMobile, normalizePlate } from "@/lib/normalize";
+import { customerDocId, vehicleDocId } from "@/lib/normalize";
 import { offerVisitPrice } from "@/lib/offers";
 import { pickReferralReward, referralRewardOfferIds, referralRewardPercent } from "@/lib/referrals";
 import { DEFAULT_TIMEZONE, isoDateInTimezone } from "@/lib/timezone";
@@ -92,7 +92,8 @@ export function BillingForm() {
 
   // Offers: a customer only has passes if they're already in the directory, and "new vs existing"
   // eligibility is decided by the same check (the transaction re-verifies it on save).
-  const customerId = /^\d{7,15}$/.test(customerMobile) ? normalizeMobile(customerMobile) : null;
+  const customerId =
+    user?.businessId && /^\d{7,15}$/.test(customerMobile) ? customerDocId(user.businessId, customerMobile) : null;
   const isExistingCustomer = !!customerId && directory.customers.some((customer) => customer.id === customerId);
   const { entitlements, loading: entitlementsLoading } = useEntitlements(
     user?.businessId,
@@ -107,11 +108,12 @@ export function BillingForm() {
   const referralsOn = referralRewardOffers.length > 0;
   const referralReward = pickReferralReward(referralRewardOffers, watchedItems);
   const rewardPercent = referralRewardPercent(profile);
-  const vehicleId = vehiclePlate ? normalizePlate(vehiclePlate) : null;
+  const vehicleId = user?.businessId && vehiclePlate ? vehicleDocId(user.businessId, vehiclePlate) || null : null;
   const isReturningVehicle = !!vehicleId && directory.vehicles.some((vehicle) => vehicle.id === vehicleId);
   const isNewCustomer = !!customerId && !directory.loading && !isExistingCustomer;
   const showReferral = referralsOn && isNewCustomer && !isReturningVehicle;
-  const referrerId = /^\d{7,15}$/.test(referrerMobile) ? normalizeMobile(referrerMobile) : null;
+  const referrerId =
+    user?.businessId && /^\d{7,15}$/.test(referrerMobile) ? customerDocId(user.businessId, referrerMobile) : null;
   const referrer = referrerId ? directory.customers.find((customer) => customer.id === referrerId) : undefined;
 
   const timeZone = profile?.timezone ?? DEFAULT_TIMEZONE;
