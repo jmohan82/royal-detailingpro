@@ -44,3 +44,7 @@ _to_delete/
 
 # Firebase emulator logs
 *-debug.log
+!.env.example
+# Firebase service-account keys
+*-firebase-adminsdk-*.json
+service-account*.json

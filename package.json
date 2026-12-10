@@ -1,5 +1,5 @@
 {
-  "name": "royaldetailingpro",
+  "name": "detaildesk",
   "version": "0.1.0",
   "private": true,
   "scripts": {
@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "firebase emulators:exec --only firestore --project demo-detaildesk \"node --test tests/*.test.mjs\""
+    "test": "firebase emulators:exec --only firestore,auth --project demo-detaildesk \"node --test tests/*.test.mjs\""
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",
