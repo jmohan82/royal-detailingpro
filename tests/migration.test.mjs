@@ -84,6 +84,25 @@ describe("migrate-tenant-ids", () => {
     assert.ok((await db.doc("customers/9000000000").get()).exists);
   });
 
+  it("stops without deleting when an old doc changed after an earlier partial run", async () => {
+    // Simulate: a run copied this customer, then the old app updated the old doc before deletion.
+    await db.doc(`customers/${BIZ}_9555555555`).set({ businessId: BIZ, name: "Arun", mobile: "9555555555", loyaltyPoints: 10 });
+    await db.doc("customers/9555555555").set({ businessId: BIZ, name: "Arun", mobile: "9555555555", loyaltyPoints: 25 });
+    assert.throws(() => run("--apply"));
+    assert.ok((await db.doc("customers/9555555555").get()).exists);
+    assert.equal((await db.doc(`customers/${BIZ}_9555555555`).get()).data().loyaltyPoints, 10);
+    // Reconciled by hand: newer value kept on the new id, old doc removed.
+    await db.doc(`customers/${BIZ}_9555555555`).update({ loyaltyPoints: 25 });
+    await db.doc("customers/9555555555").delete();
+  });
+
+  it("deletes an old doc whose copy already matches", async () => {
+    await db.doc(`customers/${BIZ}_9444444444`).set({ businessId: BIZ, name: "Meena", mobile: "9444444444" });
+    await db.doc("customers/9444444444").set({ businessId: BIZ, name: "Meena", mobile: "9444444444" });
+    run("--apply");
+    assert.equal((await db.doc("customers/9444444444").get()).exists, false);
+  });
+
   it("is safe to run again", async () => {
     const out = run("--apply");
     assert.ok(!out.includes("copied"));
