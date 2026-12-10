@@ -24,7 +24,9 @@ const roleLabels: Record<UserRole, string> = {
   billing: "Billing",
 };
 
-export function UserForm() {
+/** `staffLimit` is the plan's login limit and `activeCount` how many active logins exist now. */
+export function UserForm({ staffLimit, activeCount }: { staffLimit: number; activeCount: number }) {
+  const atLimit = activeCount >= staffLimit;
   const currentUser = useAuthStore((state) => state.user);
   const [submitting, setSubmitting] = useState(false);
 
@@ -35,6 +37,10 @@ export function UserForm() {
 
   async function onSubmit(values: CreateUserInput) {
     if (!currentUser) return;
+    if (atLimit) {
+      toast.error(`Your plan allows ${staffLimit} active logins. Deactivate one, or add the Extra staff add-on.`);
+      return;
+    }
     setSubmitting(true);
     try {
       await createUser(currentUser.businessId, values);
@@ -141,7 +147,12 @@ export function UserForm() {
             )}
           />
 
-          <Button type="submit" disabled={submitting} className="h-12 font-semibold">
+          {atLimit && (
+            <p className="text-sm text-muted-foreground">
+              Your plan allows {staffLimit} active logins. Deactivate one, or add the Extra staff add-on.
+            </p>
+          )}
+          <Button type="submit" disabled={submitting || atLimit} className="h-12 font-semibold">
             {submitting ? "Adding…" : "Add User"}
           </Button>
         </form>

@@ -3,6 +3,7 @@ import { collection, doc, increment, runTransaction } from "firebase/firestore";
 import { calculateTotals, round2 } from "@/lib/billing-math";
 import { db } from "@/lib/firebase/config";
 import { customerDocId, vehicleDocId } from "@/lib/normalize";
+import { hasModule, isSubscriptionLive } from "@/lib/subscription";
 import { availablePoints, loyaltySettings, pointsEarned, pointsExpiryMs } from "@/lib/loyalty";
 import { pickReferralReward, referralRewardOfferIds, referralRewardPercent } from "@/lib/referrals";
 import {
@@ -17,6 +18,7 @@ import { DEFAULT_TIMEZONE, isoDateInTimezone } from "@/lib/timezone";
 import type { BillLineItem } from "@/types/billing";
 import type { Offer, OfferEntitlement } from "@/types/offer";
 import type { BillingInput, BillLineItemInput } from "@/validation/billing";
+import type { Subscription } from "@/types/subscription";
 
 interface SaveBillParams {
   businessId: string;
@@ -105,6 +107,7 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
   const vehicleRef = doc(db, "vehicles", vehicleId);
   const counterRef = doc(db, "counters", businessId);
   const businessRef = doc(db, "businesses", businessId);
+  const subscriptionRef = doc(db, "subscriptions", businessId);
   const invoiceRef = doc(collection(db, "invoices"));
   const offerRefs = offerLines.map((line) => doc(db, "offers", line.offerId as string));
   const grantRefs = offerLines.map(() => doc(collection(db, "offerEntitlements")));
@@ -134,6 +137,17 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
       transaction.get(counterRef),
     ]);
     const businessSnap = await transaction.get(businessRef);
+    const subscription = (await transaction.get(subscriptionRef)).data() as Subscription | undefined;
+    const now = Date.now();
+    if (!isSubscriptionLive(subscription, now)) {
+      throw new Error("Your subscription isn't active, so new bills can't be saved.");
+    }
+    if (offerLines.length && !hasModule(subscription, "offers", now)) {
+      throw new Error("Offers & prepaid passes aren't on your plan.");
+    }
+    if (referrerRef && !hasModule(subscription, "referrals", now)) {
+      throw new Error("Refer a friend isn't on your plan.");
+    }
     const offerSnaps = await Promise.all(offerRefs.map((ref) => transaction.get(ref)));
     const redeemSnaps = await Promise.all(redeemRefs.map((ref) => transaction.get(ref)));
     // Referral reads: the referrer, any earlier referral of this customer, and the reward offers.
@@ -147,7 +161,6 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
 
     const nextSeq = ((counterSnap.data()?.invoiceSeq as number | undefined) ?? 0) + 1;
     const number = `INV-${String(nextSeq).padStart(5, "0")}`;
-    const now = Date.now();
     const timeZone = (businessSnap?.data()?.timezone as string | undefined) ?? DEFAULT_TIMEZONE;
     const today = isoDateInTimezone(now, timeZone);
     const monthKey = monthKeyOf(today);
@@ -314,10 +327,11 @@ export async function saveBill({ businessId, createdBy, input }: SaveBillParams)
     // Loyalty points: earn 1 point per ₹N actually paid, and/or spend points on one free service.
     // The balance lives on the customer doc; every change is backed by a loyaltyTransactions doc
     // for this invoice, which the security rules check against the business's loyalty settings.
-    const loyalty = loyaltySettings(businessSnap.data());
+    const configuredLoyalty = loyaltySettings(businessSnap.data());
+    const loyalty = hasModule(subscription, "loyalty", now) ? configuredLoyalty : { ...configuredLoyalty, enabled: false };
     let loyaltyFields: Record<string, number | string> = {};
     let invoiceLoyaltyFields: Record<string, number> = {};
-    if (loyaltyLine && !loyalty.enabled) throw new Error("Loyalty points are switched off.");
+    if (loyaltyLine && !loyalty.enabled) throw new Error("Loyalty points are switched off or not on your plan.");
     if (loyalty.enabled) {
       const customerData = customerSnap.data() as
         | { loyaltyPoints?: number; loyaltyExpiresAtMs?: number }

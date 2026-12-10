@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 import { useBusinessProfile } from "@/hooks/use-business-profile";
+import { useSubscription } from "@/hooks/use-subscription";
 import { canAccessPage, type PageKey } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/store/auth-store";
@@ -25,17 +26,18 @@ const morePages: PageKey[] = ["items", "ledger", "reminders", "settings"];
 export function BottomNav() {
   const user = useAuthStore((state) => state.user);
   const { profile } = useBusinessProfile(user?.businessId);
+  const { hasModule } = useSubscription(user?.businessId);
   const pathname = usePathname();
 
   if (!user) return null;
 
   const hasMoreAccess =
-    user.role === "admin" || morePages.some((page) => canAccessPage(user.role, page, profile?.rolePermissions));
+    user.role === "admin" || morePages.some((page) => canAccessPage(user.role, page, profile?.rolePermissions, hasModule));
 
   const visibleItems = navItems.filter((item) => {
     if (item.href === "/more") return hasMoreAccess;
     if (item.page === null) return true;
-    return canAccessPage(user.role, item.page, profile?.rolePermissions);
+    return canAccessPage(user.role, item.page, profile?.rolePermissions, hasModule);
   });
 
   if (visibleItems.length <= 1) return null;

@@ -1,3 +1,4 @@
+import type { ModuleKey } from "@/types/subscription";
 import type { UserRole } from "@/types/user";
 
 /** Pages that are gated per-role. Billing (the "/" screen) and Users (admin-only) aren't in here. */
@@ -32,11 +33,21 @@ export const DEFAULT_ROLE_PERMISSIONS: RolePermissions = {
   billing: [],
 };
 
+/** Pages that belong to a paid add-on: hidden from everyone, admins included, while it's off. */
+export const PAGE_MODULE: Partial<Record<PageKey, ModuleKey>> = {
+  reports: "reports",
+  ledger: "reports",
+  reminders: "reminders",
+};
+
 export function canAccessPage(
   role: UserRole,
   page: PageKey,
   rolePermissions: Partial<RolePermissions> | undefined,
+  hasModule: (module: ModuleKey) => boolean,
 ): boolean {
+  const pageModule = PAGE_MODULE[page];
+  if (pageModule && !hasModule(pageModule)) return false;
   if (role === "admin") return true;
   if (role !== "manager" && role !== "billing") return false;
   const allowed = rolePermissions?.[role] ?? DEFAULT_ROLE_PERMISSIONS[role];

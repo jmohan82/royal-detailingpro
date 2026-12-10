@@ -59,6 +59,22 @@ service cloud.firestore {
       return resource == null || resource.data.businessId == userProfile().businessId;
     }
 
+    // subscriptions/{businessId}: the business's plan and add-ons, written only by the server (Admin
+    // SDK). Mirrors src/lib/subscription.ts. A missing doc makes these checks fail (no plan).
+    function subscription() {
+      return get(/databases/$(database)/documents/subscriptions/$(userProfile().businessId)).data;
+    }
+
+    function isSubscriptionLive() {
+      let sub = subscription();
+      return sub.status in ['active', 'past_due']
+        || (sub.status == 'trial' && sub.get('trialEndsAt', 0) > request.time.toMillis());
+    }
+
+    function hasModule(name) {
+      return isSubscriptionLive() && subscription().get('modules', {}).get(name, false) == true;
+    }
+
     function isOwnDocId(docId) {
       return docId.matches(userProfile().businessId + '_.+');
     }
@@ -144,15 +160,23 @@ service cloud.firestore {
       allow read, write: if isActiveUser() && businessId == userProfile().businessId;
     }
 
+    match /subscriptions/{businessId} {
+      allow read: if isActiveUser() && businessId == userProfile().businessId;
+      allow write: if false;
+    }
+
     match /invoices/{invoiceId} {
       allow read: if isActiveUser() && resource.data.businessId == userProfile().businessId;
-      allow create: if isActiveUser() && request.resource.data.businessId == userProfile().businessId;
+      // No new bills while the plan is suspended or the trial has ended; past bills stay readable.
+      allow create: if isActiveUser() && request.resource.data.businessId == userProfile().businessId
+        && isSubscriptionLive();
       allow update, delete: if false;
     }
 
     match /reminderSends/{reminderSendId} {
       allow read: if isActiveUser() && resource.data.businessId == userProfile().businessId;
-      allow create: if isActiveUser() && request.resource.data.businessId == userProfile().businessId;
+      allow create: if isActiveUser() && request.resource.data.businessId == userProfile().businessId
+        && hasModule('reminders');
       allow update, delete: if false;
     }
 
@@ -202,7 +226,9 @@ service cloud.firestore {
       allow read: if isActiveUser() && resource.data.businessId == userProfile().businessId;
       allow create, update: if keepsBusiness() && isActiveUser()
         && request.resource.data.businessId == userProfile().businessId
-        && hasPageAccess('settings');
+        && hasPageAccess('settings')
+        // Referral rewards are passes too, so either add-on can manage offers.
+        && (hasModule('offers') || hasModule('referrals'));
       allow delete: if false;
     }
 
@@ -212,7 +238,9 @@ service cloud.firestore {
       allow read: if isActiveUser() && resource.data.businessId == userProfile().businessId;
 
       // Bought on a bill: must be created in the same commit as the purchase invoice, starting unused.
+      // Selling new passes needs the Offers add-on; passes already sold can always be redeemed.
       allow create: if isNewUnusedPass()
+        && hasModule('offers')
         && !('discountPercent' in request.resource.data)
         && getAfter(invoicePath(request.resource.data.purchaseInvoiceId)).data.customerId
           == request.resource.data.customerId;
@@ -223,6 +251,7 @@ service cloud.firestore {
       // wash earns a car wash reward, a bike wash a bike wash reward). Its value is the business's
       // referral reward percent: no discountPercent (a free wash) when that is 100, else e.g. 50.
       allow create: if isNewUnusedPass()
+        && hasModule('referrals')
         && request.resource.data.source == 'referral'
         && request.resource.data.purchasePrice == 0
         && isReferralRewardOffer(request.resource.data.offerId)
@@ -376,6 +405,7 @@ service cloud.firestore {
       allow read: if isActiveUser() && (resource == null || resource.data.businessId == userProfile().businessId);
 
       allow create: if isActiveUser()
+        && hasModule('referrals')
         && request.resource.data.businessId == userProfile().businessId
         && request.resource.data.createdBy == request.auth.uid
         && request.resource.data.referredCustomerId == referredId
@@ -411,6 +441,7 @@ service cloud.firestore {
       allow read: if isActiveUser() && resource.data.businessId == userProfile().businessId;
 
       allow create: if isActiveUser()
+        && hasModule('loyalty')
         && request.resource.data.businessId == userProfile().businessId
         && request.resource.data.createdBy == request.auth.uid
         && request.resource.data.invoiceId == invoiceId

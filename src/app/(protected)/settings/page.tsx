@@ -4,6 +4,7 @@ import Link from "next/link";
 import { AppHeader } from "@/components/layout/app-header";
 import { PageGuard } from "@/components/layout/page-guard";
 import { BusinessProfileForm } from "@/components/settings/business-profile-form";
+import { PlanCard } from "@/components/settings/plan-card";
 import { Card } from "@/components/ui/card";
 
 export default function SettingsPage() {
@@ -22,6 +23,7 @@ export default function SettingsPage() {
               <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
             </Card>
           </Link>
+          <PlanCard />
           <BusinessProfileForm />
         </main>
       </div>
