@@ -5,6 +5,7 @@ import Link from "next/link";
 
 import { Card } from "@/components/ui/card";
 import { useBusinessProfile } from "@/hooks/use-business-profile";
+import { useSubscription } from "@/hooks/use-subscription";
 import { canAccessPage, type PageKey } from "@/lib/permissions";
 import { useAuthStore } from "@/store/auth-store";
 
@@ -55,11 +56,12 @@ const links: {
 export function MoreScreen() {
   const user = useAuthStore((state) => state.user);
   const { profile } = useBusinessProfile(user?.businessId);
+  const { hasModule } = useSubscription(user?.businessId);
 
   const visibleLinks = links.filter((link) => {
     if (!user) return false;
     if (link.href === "/users") return user.role === "admin";
-    return canAccessPage(user.role, link.page as PageKey, profile?.rolePermissions);
+    return canAccessPage(user.role, link.page as PageKey, profile?.rolePermissions, hasModule);
   });
 
   return (

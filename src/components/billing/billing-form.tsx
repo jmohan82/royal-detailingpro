@@ -21,6 +21,7 @@ import { useCustomerDirectory } from "@/hooks/use-customer-directory";
 import { useEntitlements } from "@/hooks/use-entitlements";
 import { useItems } from "@/hooks/use-items";
 import { useOffers } from "@/hooks/use-offers";
+import { useSubscription } from "@/hooks/use-subscription";
 import { calculateTotals } from "@/lib/billing-math";
 import { availablePoints, loyaltySettings, pointsEarned, sortedRewards } from "@/lib/loyalty";
 import { customerDocId, vehicleDocId } from "@/lib/normalize";
@@ -64,6 +65,7 @@ export function BillingForm() {
   const { profile } = useBusinessProfile(user?.businessId);
   const directory = useCustomerDirectory(user?.businessId);
   const { offers } = useOffers(user?.businessId);
+  const { hasModule, live: subscriptionLive, loading: subscriptionLoading } = useSubscription(user?.businessId);
   const [submitting, setSubmitting] = useState(false);
   // Admins see the bottom tab bar, so the fixed submit bar needs to sit above it.
   const hasBottomNav = user?.role === "admin";
@@ -105,7 +107,7 @@ export function BillingForm() {
   // car never billed before), and only when a reward is set. The transaction and rules re-check both.
   const rewardOfferIds = referralRewardOfferIds(profile);
   const referralRewardOffers = offers.filter((offer) => rewardOfferIds.includes(offer.id));
-  const referralsOn = referralRewardOffers.length > 0;
+  const referralsOn = hasModule("referrals") && referralRewardOffers.length > 0;
   const referralReward = pickReferralReward(referralRewardOffers, watchedItems);
   const rewardPercent = referralRewardPercent(profile);
   const vehicleId = user?.businessId && vehiclePlate ? vehicleDocId(user.businessId, vehiclePlate) || null : null;
@@ -124,7 +126,8 @@ export function BillingForm() {
 
   // Loyalty points: the balance comes from the live customer directory (expired points count as 0).
   // The transaction and rules re-check the balance, the reward's cost and the no-stacking rule.
-  const loyalty = loyaltySettings(profile);
+  const configuredLoyalty = loyaltySettings(profile);
+  const loyalty = hasModule("loyalty") ? configuredLoyalty : { ...configuredLoyalty, enabled: false };
   const loyaltyRewards = sortedRewards(loyalty);
   const billingCustomer = customerId ? directory.customers.find((customer) => customer.id === customerId) : undefined;
   const loyaltyPoints = availablePoints(billingCustomer, Date.now());
@@ -464,7 +467,7 @@ export function BillingForm() {
           role={user.role}
           customerId={customerId}
           isExistingCustomer={isExistingCustomer}
-          offers={offers}
+          offers={hasModule("offers") ? offers : []}
           entitlements={entitlements}
           todayIso={todayIso}
           addedOfferIds={addedOfferIds}
@@ -564,9 +567,14 @@ export function BillingForm() {
           hasBottomNav ? "bottom-14" : "bottom-0",
         )}
       >
+        {!subscriptionLoading && !subscriptionLive && (
+          <p className="mb-2 text-center text-sm text-destructive">
+            Your subscription isn&apos;t active, so new bills can&apos;t be saved. Past bills are still here.
+          </p>
+        )}
         <Button
           type="submit"
-          disabled={submitting}
+          disabled={submitting || subscriptionLoading || !subscriptionLive}
           className="h-14 w-full text-lg font-semibold"
         >
           {submitting ? "Saving…" : "Save Bill"}
